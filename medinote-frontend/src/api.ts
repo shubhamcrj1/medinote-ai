@@ -1,0 +1,123 @@
+import type {
+  AuthUser,
+  AuditLog,
+  Encounter,
+  LabDocument,
+  RagQueryResponse,
+  Role,
+} from './types';
+
+const API_BASE = '/api/v1';
+
+async function request<T>(
+  path: string,
+  options: RequestInit = {},
+  token?: string
+): Promise<T> {
+  const headers = new Headers(options.headers);
+  if (token) {
+    headers.set('Authorization', `Bearer ${token}`);
+  }
+  if (!(options.body instanceof FormData) && !headers.has('Content-Type')) {
+    headers.set('Content-Type', 'application/json');
+  }
+
+  const res = await fetch(`${API_BASE}${path}`, {
+    ...options,
+    headers,
+  });
+
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}));
+    throw new Error(err.detail || err.message || `Request failed (${res.status})`);
+  }
+  return res.json();
+}
+
+export const api = {
+  health: () => request<{ status: string; activeAiProvider: string }>('/system/health'),
+
+  login: (email: string, password: string) =>
+    request<AuthUser>('/auth/login', {
+      method: 'POST',
+      body: JSON.stringify({ email, password }),
+    }),
+
+  register: (payload: {
+    email: string;
+    password: string;
+    fullName: string;
+    role: Role;
+    specialty?: string;
+  }) =>
+    request<AuthUser>('/auth/register', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  listEncounters: (token: string) => request<Encounter[]>('/encounters', {}, token),
+
+  createEncounter: (
+    token: string,
+    payload: {
+      chiefComplaint: string;
+      symptomsDetail: string;
+      durationDays?: number;
+      heartRate?: number;
+      systolicBp?: number;
+      diastolicBp?: number;
+      temperatureC?: number;
+      spo2?: number;
+    }
+  ) =>
+    request<Encounter>(
+      '/encounters',
+      { method: 'POST', body: JSON.stringify(payload) },
+      token
+    ),
+
+  updateSoap: (
+    token: string,
+    id: number,
+    payload: {
+      soapSubjective: string;
+      soapObjective: string;
+      soapAssessment: string;
+      soapPlan: string;
+      doctorNotes?: string;
+      status?: 'READY' | 'REVIEWED';
+    }
+  ) =>
+    request<Encounter>(
+      `/encounters/${id}/soap`,
+      { method: 'PUT', body: JSON.stringify(payload) },
+      token
+    ),
+
+  listLabs: (token: string, patientId?: number) =>
+    request<LabDocument[]>(
+      patientId ? `/labs?patientId=${patientId}` : '/labs',
+      {},
+      token
+    ),
+
+  uploadLab: (token: string, file: File) => {
+    const formData = new FormData();
+    formData.append('file', file);
+    return request<LabDocument>(
+      '/labs/upload',
+      { method: 'POST', body: formData },
+      token
+    );
+  },
+
+  queryRag: (token: string, patientId: number, question: string) =>
+    request<RagQueryResponse>(
+      '/rag/query',
+      { method: 'POST', body: JSON.stringify({ patientId, question }) },
+      token
+    ),
+
+  getAuditLogs: (token: string) =>
+    request<AuditLog[]>('/admin/audit-logs', {}, token),
+};
