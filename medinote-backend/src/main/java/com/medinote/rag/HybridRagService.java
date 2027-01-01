@@ -53,7 +53,9 @@ public class HybridRagService {
                 chunk.setContent(chunkText);
                 chunk.setEmbeddingJson(objectMapper.writeValueAsString(vec));
                 chunkRepository.save(chunk);
-            } catch (Exception ignored) {
+            } catch (Exception e) {
+                org.slf4j.LoggerFactory.getLogger(HybridRagService.class)
+                        .warn("Failed to index chunk {} for {} #{}: {}", i, sourceType, sourceId, e.getMessage());
             }
         }
     }

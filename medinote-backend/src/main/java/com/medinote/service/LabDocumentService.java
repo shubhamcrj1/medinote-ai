@@ -27,27 +27,18 @@ import java.util.List;
 public class LabDocumentService {
 
     private final LabDocumentRepository labDocumentRepository;
-    private final PdfAndTextDocumentParser parser;
-    private final BiomarkerExtractor biomarkerExtractor;
-    private final AiProviderRouter aiProviderRouter;
-    private final HybridRagService hybridRagService;
+    private final LabProcessingWorker labProcessingWorker;
     private final AuditService auditService;
     private final ObjectMapper objectMapper;
 
     public LabDocumentService(
             LabDocumentRepository labDocumentRepository,
-            PdfAndTextDocumentParser parser,
-            BiomarkerExtractor biomarkerExtractor,
-            AiProviderRouter aiProviderRouter,
-            HybridRagService hybridRagService,
+            LabProcessingWorker labProcessingWorker,
             AuditService auditService,
             ObjectMapper objectMapper
     ) {
         this.labDocumentRepository = labDocumentRepository;
-        this.parser = parser;
-        this.biomarkerExtractor = biomarkerExtractor;
-        this.aiProviderRouter = aiProviderRouter;
-        this.hybridRagService = hybridRagService;
+        this.labProcessingWorker = labProcessingWorker;
         this.auditService = auditService;
         this.objectMapper = objectMapper;
     }
@@ -65,44 +56,8 @@ public class LabDocumentService {
         doc = labDocumentRepository.save(doc);
 
         auditService.log(patient, "LAB_DOCUMENT_UPLOADED", "LAB_DOCUMENT", String.valueOf(doc.getId()), fileName);
-        processDocumentAsync(doc.getId(), patient.getId(), bytes, fileName, contentType);
+        labProcessingWorker.processDocumentAsync(doc.getId(), patient.getId(), bytes, fileName, contentType);
         return toResponse(doc);
-    }
-
-    @Async("ingestionExecutor")
-    public void processDocumentAsync(Long docId, Long patientId, byte[] bytes, String fileName, String contentType) {
-        LabDocument doc = labDocumentRepository.findById(docId).orElse(null);
-        if (doc == null) return;
-
-        try {
-            String text = parser.extractText(bytes, fileName, contentType);
-            List<BiomarkerResult> biomarkers = biomarkerExtractor.extract(text);
-            int abnormal = (int) biomarkers.stream().filter(b -> !"NORMAL".equals(b.status())).count();
-            boolean critical = biomarkers.stream().anyMatch(b -> "CRITICAL".equals(b.status()));
-
-            String summary = aiProviderRouter.resolve().summarizeLabReport(text, biomarkers);
-
-            doc.setExtractedText(text);
-            doc.setBiomarkersJson(objectMapper.writeValueAsString(biomarkers));
-            doc.setAbnormalCount(abnormal);
-            doc.setCriticalFlag(critical);
-            doc.setAiSummary(summary);
-            doc.setStatus(DocumentStatus.COMPLETED);
-            doc.setProcessedAt(Instant.now());
-            labDocumentRepository.save(doc);
-
-            hybridRagService.indexContent(
-                    patientId,
-                    "LAB_DOCUMENT",
-                    docId,
-                    "Lab Report: " + fileName,
-                    text + "\nSummary: " + summary
-            );
-        } catch (Exception e) {
-            doc.setStatus(DocumentStatus.FAILED);
-            doc.setErrorMessage(e.getMessage());
-            labDocumentRepository.save(doc);
-        }
     }
 
     @Transactional(readOnly = true)

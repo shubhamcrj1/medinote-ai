@@ -71,7 +71,7 @@ public class GeminiAiProvider implements AiProvider {
                 recentLabs
         );
         try {
-            String raw = callGemini(prompt);
+            String raw = callGemini(prompt, true);
             String cleaned = raw.replaceAll("(?s)^```json\\s*|```$", "").trim();
             JsonNode node = objectMapper.readTree(cleaned);
             return new SoapResult(
@@ -91,7 +91,7 @@ public class GeminiAiProvider implements AiProvider {
         try {
             String prompt = "Summarize these clinical lab findings concisely in 3 sentences for a physician. Biomarkers: "
                     + biomarkers + "\nExcerpt: " + rawText.substring(0, Math.min(rawText.length(), 1500));
-            return callGemini(prompt);
+            return callGemini(prompt, false);
         } catch (Exception e) {
             return fallback.summarizeLabReport(rawText, biomarkers);
         }
@@ -103,7 +103,7 @@ public class GeminiAiProvider implements AiProvider {
             String prompt = "Answer the clinician's question strictly using the provided patient context. "
                     + "Cite facts clearly.\nQuestion: " + question + "\nContext:\n"
                     + String.join("\n---\n", contextSnippets);
-            return callGemini(prompt);
+            return callGemini(prompt, false);
         } catch (Exception e) {
             return fallback.answerClinicalQuery(question, contextSnippets);
         }
@@ -114,24 +114,25 @@ public class GeminiAiProvider implements AiProvider {
         return fallback.embed(text);
     }
 
-    private String callGemini(String prompt) throws Exception {
-        Map<String, Object> body = Map.of(
-                "model", model,
-                "input", prompt
-        );
+    private String callGemini(String prompt, boolean jsonMode) throws Exception {
+        Map<String, Object> body = jsonMode
+                ? Map.of(
+                        "contents", List.of(Map.of("parts", List.of(Map.of("text", prompt)))),
+                        "generationConfig", Map.of("responseMimeType", "application/json")
+                )
+                : Map.of("contents", List.of(Map.of("parts", List.of(Map.of("text", prompt)))));
         String response = restClient.post()
-                .uri("/interactions")
+                .uri("/models/{model}:generateContent", model)
                 .header("x-goog-api-key", apiKey)
                 .contentType(MediaType.APPLICATION_JSON)
                 .body(body)
                 .retrieve()
                 .body(String.class);
         JsonNode root = objectMapper.readTree(response);
-        for (JsonNode step : root.path("steps")) {
-            if ("model_output".equals(step.path("type").asText())) {
-                return step.path("content").get(0).path("text").asText();
-            }
+        String text = root.path("candidates").path(0).path("content").path("parts").path(0).path("text").asText("");
+        if (text.isBlank()) {
+            throw new IllegalStateException("Empty text returned from Gemini generateContent");
         }
-        throw new IllegalStateException("No model_output step returned from Gemini Interactions API");
+        return text;
     }
 }

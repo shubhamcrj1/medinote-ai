@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Activity, ShieldCheck, Stethoscope, User } from 'lucide-react';
+import { Activity, ArrowRight, ShieldCheck, Stethoscope, User } from 'lucide-react';
 import { api } from '../api';
 import type { AuthUser, Role } from '../types';
 
@@ -48,166 +48,185 @@ export function LoginView({ onLogin, activeProvider }: Props) {
   };
 
   return (
-    <div className="min-h-screen bg-slate-950 flex items-center justify-center p-4">
-      <div className="max-w-4xl w-full grid md:grid-cols-2 gap-6 bg-slate-900/80 border border-slate-800 rounded-2xl p-8 shadow-2xl">
-        <div className="flex flex-col justify-between space-y-6">
-          <div>
-            <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-teal-500/10 border border-teal-500/30 text-teal-300 text-xs font-medium mb-4">
-              <Activity className="w-3.5 h-3.5" />
-              AI Engine: {activeProvider || 'loading...'}
+    <div className="min-h-screen bg-[#F7F8FA] flex items-center justify-center p-4 sm:p-6">
+      <div className="max-w-5xl w-full grid lg:grid-cols-12 gap-6 items-stretch">
+        <div className="lg:col-span-6 bg-white border border-slate-200/90 rounded-2xl p-6 sm:p-8 flex flex-col justify-between shadow-xs">
+          <div className="space-y-4">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2.5">
+                <div className="w-9 h-9 rounded-xl bg-teal-600 flex items-center justify-center">
+                  <Activity className="w-4 h-4 text-white" />
+                </div>
+                <span className="font-bold text-slate-900 tracking-tight">MediNote AI</span>
+              </div>
+              <span className="inline-flex items-center px-2.5 py-1 rounded-full bg-teal-50 border border-teal-200 text-teal-700 text-[11px] font-medium">
+                {activeProvider || 'clinical-engine'}
+              </span>
             </div>
-            <h1 className="text-3xl font-bold text-white tracking-tight">MediNote AI</h1>
-            <p className="text-slate-400 mt-2 text-sm leading-relaxed">
-              Clinical Intake, Automated Lab Biomarker Triage &amp; Hybrid RAG Copilot.
-              Role-based workspace for patients, physicians, and clinical administrators.
-            </p>
+
+            <div className="pt-2">
+              <h1 className="text-2xl sm:text-3xl font-bold text-slate-900 leading-tight">
+                Clinical intake, lab triage &amp; RAG copilot
+              </h1>
+              <p className="text-slate-600 mt-2.5 text-sm leading-relaxed">
+                Structured vitals capture, automated biomarker flagging, and citation-backed clinical Q&amp;A across patient, physician, and admin workflows.
+              </p>
+            </div>
           </div>
 
-          <div className="space-y-3">
-            <p className="text-xs font-semibold uppercase tracking-wider text-slate-400">
-              1-Click Demo Access
+          <div className="space-y-2.5 pt-6">
+            <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+              Instant Demo Workspaces
             </p>
             <button
               type="button"
               onClick={() => quickLogin('doctor@medinote.ai')}
               disabled={loading}
-              className="w-full flex items-center gap-3 p-3 rounded-xl bg-slate-800/80 hover:bg-slate-800 border border-slate-700 text-left transition"
+              className="w-full flex items-center justify-between gap-3 p-3.5 rounded-xl bg-slate-50 hover:bg-teal-50/60 border border-slate-200 hover:border-teal-300 text-left transition cursor-pointer disabled:opacity-60"
             >
-              <Stethoscope className="w-5 h-5 text-teal-400 shrink-0" />
-              <div>
-                <div className="text-sm font-medium text-white">Dr. Priya Kulkarni (Doctor)</div>
-                <div className="text-xs text-slate-400">Triage queue, SOAP sign-off, RAG copilot</div>
+              <div className="flex items-center gap-3">
+                <div className="w-9 h-9 rounded-lg bg-white border border-slate-200 flex items-center justify-center shrink-0">
+                  <Stethoscope className="w-4 h-4 text-teal-600" />
+                </div>
+                <div>
+                  <div className="text-sm font-semibold text-slate-900">Dr. Priya Kulkarni</div>
+                  <div className="text-xs text-slate-500">Doctor · Priority triage queue &amp; SOAP sign-off</div>
+                </div>
               </div>
+              <ArrowRight className="w-4 h-4 text-slate-400 shrink-0" />
             </button>
 
             <button
               type="button"
               onClick={() => quickLogin('patient@medinote.ai')}
               disabled={loading}
-              className="w-full flex items-center gap-3 p-3 rounded-xl bg-slate-800/80 hover:bg-slate-800 border border-slate-700 text-left transition"
+              className="w-full flex items-center justify-between gap-3 p-3.5 rounded-xl bg-slate-50 hover:bg-sky-50/60 border border-slate-200 hover:border-sky-300 text-left transition cursor-pointer disabled:opacity-60"
             >
-              <User className="w-5 h-5 text-sky-400 shrink-0" />
-              <div>
-                <div className="text-sm font-medium text-white">Aarav Sharma (Patient)</div>
-                <div className="text-xs text-slate-400">Symptom intake, PDF lab upload, visit summary</div>
+              <div className="flex items-center gap-3">
+                <div className="w-9 h-9 rounded-lg bg-white border border-slate-200 flex items-center justify-center shrink-0">
+                  <User className="w-4 h-4 text-sky-600" />
+                </div>
+                <div>
+                  <div className="text-sm font-semibold text-slate-900">Aarav Sharma</div>
+                  <div className="text-xs text-slate-500">Patient · Symptom intake &amp; lab report upload</div>
+                </div>
               </div>
+              <ArrowRight className="w-4 h-4 text-slate-400 shrink-0" />
             </button>
 
             <button
               type="button"
               onClick={() => quickLogin('admin@medinote.ai')}
               disabled={loading}
-              className="w-full flex items-center gap-3 p-3 rounded-xl bg-slate-800/80 hover:bg-slate-800 border border-slate-700 text-left transition"
+              className="w-full flex items-center justify-between gap-3 p-3.5 rounded-xl bg-slate-50 hover:bg-amber-50/60 border border-slate-200 hover:border-amber-300 text-left transition cursor-pointer disabled:opacity-60"
             >
-              <ShieldCheck className="w-5 h-5 text-amber-400 shrink-0" />
-              <div>
-                <div className="text-sm font-medium text-white">Vikram Rao (Admin)</div>
-                <div className="text-xs text-slate-400">Immutable RBAC audit logs &amp; system health</div>
+              <div className="flex items-center gap-3">
+                <div className="w-9 h-9 rounded-lg bg-white border border-slate-200 flex items-center justify-center shrink-0">
+                  <ShieldCheck className="w-4 h-4 text-amber-600" />
+                </div>
+                <div>
+                  <div className="text-sm font-semibold text-slate-900">Vikram Rao</div>
+                  <div className="text-xs text-slate-500">Admin · Immutable RBAC audit logs</div>
+                </div>
               </div>
+              <ArrowRight className="w-4 h-4 text-slate-400 shrink-0" />
             </button>
           </div>
         </div>
 
-        <form onSubmit={handleSubmit} className="bg-slate-950/60 border border-slate-800 rounded-xl p-6 space-y-4">
-          <div className="flex gap-2 bg-slate-900 p-1 rounded-lg">
-            <button
-              type="button"
-              onClick={() => setMode('login')}
-              className={`flex-1 py-1.5 text-sm font-medium rounded-md transition ${
-                mode === 'login' ? 'bg-teal-600 text-white' : 'text-slate-400 hover:text-white'
-              }`}
-            >
-              Sign In
-            </button>
-            <button
-              type="button"
-              onClick={() => setMode('register')}
-              className={`flex-1 py-1.5 text-sm font-medium rounded-md transition ${
-                mode === 'register' ? 'bg-teal-600 text-white' : 'text-slate-400 hover:text-white'
-              }`}
-            >
-              Register
-            </button>
-          </div>
-
-          {error && (
-            <div className="p-3 rounded-lg bg-rose-500/10 border border-rose-500/30 text-rose-300 text-xs">
-              {error}
+        <div className="lg:col-span-6 bg-white border border-slate-200/90 rounded-2xl p-6 sm:p-8 shadow-xs flex flex-col justify-center">
+          <form onSubmit={handleSubmit} className="space-y-4">
+            <div className="grid grid-cols-2 gap-1 bg-slate-100 p-1 rounded-xl">
+              <button
+                type="button"
+                onClick={() => { setMode('login'); setError(''); }}
+                className={`py-2 text-xs sm:text-sm font-semibold rounded-lg transition cursor-pointer ${
+                  mode === 'login' ? 'bg-white text-slate-900 shadow-2xs' : 'text-slate-500 hover:text-slate-900'
+                }`}
+              >
+                Sign In
+              </button>
+              <button
+                type="button"
+                onClick={() => { setMode('register'); setError(''); }}
+                className={`py-2 text-xs sm:text-sm font-semibold rounded-lg transition cursor-pointer ${
+                  mode === 'register' ? 'bg-white text-slate-900 shadow-2xs' : 'text-slate-500 hover:text-slate-900'
+                }`}
+              >
+                Create Account
+              </button>
             </div>
-          )}
 
-          {mode === 'register' && (
-            <>
-              <div>
-                <label className="block text-xs font-medium text-slate-400 mb-1">Full Name</label>
-                <input
-                  required
-                  value={fullName}
-                  onChange={(e) => setFullName(e.target.value)}
-                  className="w-full px-3 py-2 rounded-lg bg-slate-900 border border-slate-700 text-sm text-white focus:outline-none focus:border-teal-500"
-                  placeholder="Dr. Ananya Verma"
-                />
+            {error && (
+              <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs font-medium">
+                {error}
               </div>
-              <div>
-                <label className="block text-xs font-medium text-slate-400 mb-1">Role</label>
-                <select
-                  value={role}
-                  onChange={(e) => setRole(e.target.value as Role)}
-                  className="w-full px-3 py-2 rounded-lg bg-slate-900 border border-slate-700 text-sm text-white focus:outline-none focus:border-teal-500"
-                >
-                  <option value="PATIENT">Patient</option>
-                  <option value="DOCTOR">Doctor</option>
-                  <option value="ADMIN">Admin</option>
-                </select>
+            )}
+
+            {mode === 'register' && (
+              <div className="grid sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-medium text-slate-700 mb-1.5">Full Name</label>
+                  <input
+                    required
+                    value={fullName}
+                    onChange={(e) => setFullName(e.target.value)}
+                    placeholder="Dr. Ananya Sen"
+                    className="w-full px-3.5 py-2.5 rounded-xl bg-white border border-slate-200 text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-teal-500/20 focus:border-teal-600"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-slate-700 mb-1.5">Role</label>
+                  <select
+                    value={role}
+                    onChange={(e) => setRole(e.target.value as Role)}
+                    className="w-full px-3.5 py-2.5 rounded-xl bg-white border border-slate-200 text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-teal-500/20 focus:border-teal-600"
+                  >
+                    <option value="PATIENT">Patient</option>
+                    <option value="DOCTOR">Doctor</option>
+                  </select>
+                </div>
               </div>
-            </>
-          )}
+            )}
 
-          <div>
-            <label className="block text-xs font-medium text-slate-400 mb-1">Email</label>
-            <input
-              type="email"
-              required
-              value={email}
-              onChange={(e) => setEmail(e.target.value)}
-              className="w-full px-3 py-2 rounded-lg bg-slate-900 border border-slate-700 text-sm text-white focus:outline-none focus:border-teal-500"
-              placeholder="name@medinote.ai"
-            />
-          </div>
+            <div>
+              <label className="block text-xs font-medium text-slate-700 mb-1.5">Email Address</label>
+              <input
+                type="email"
+                required
+                value={email}
+                onChange={(e) => setEmail(e.target.value)}
+                placeholder="name@hospital.org"
+                className="w-full px-3.5 py-2.5 rounded-xl bg-white border border-slate-200 text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-teal-500/20 focus:border-teal-600"
+              />
+            </div>
 
-          <div>
-            <label className="block text-xs font-medium text-slate-400 mb-1">Password</label>
-            <input
-              type="password"
-              required
-              value={password}
-              onChange={(e) => setPassword(e.target.value)}
-              className="w-full px-3 py-2 rounded-lg bg-slate-900 border border-slate-700 text-sm text-white focus:outline-none focus:border-teal-500"
-              placeholder="••••••••"
-            />
-          </div>
+            <div>
+              <label className="block text-xs font-medium text-slate-700 mb-1.5">Password</label>
+              <input
+                type="password"
+                required
+                minLength={6}
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+                placeholder="Minimum 6 characters"
+                className="w-full px-3.5 py-2.5 rounded-xl bg-white border border-slate-200 text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-teal-500/20 focus:border-teal-600"
+              />
+            </div>
 
-          <button
-            type="submit"
-            disabled={loading}
-            className="w-full py-2.5 rounded-lg bg-teal-600 hover:bg-teal-500 text-white font-medium text-sm transition disabled:opacity-50"
-          >
-            {loading ? 'Authenticating...' : mode === 'login' ? 'Sign In' : 'Create Account'}
-          </button>
+            <button
+              type="submit"
+              disabled={loading}
+              className="w-full py-2.5 rounded-xl bg-teal-600 hover:bg-teal-700 text-white font-semibold text-sm shadow-xs transition disabled:opacity-50 cursor-pointer"
+            >
+              {loading ? 'Authenticating...' : mode === 'login' ? 'Sign In' : 'Create Account'}
+            </button>
 
-          <div className="relative flex py-1 items-center">
-            <div className="flex-grow border-t border-slate-800"></div>
-            <span className="shrink mx-3 text-[11px] text-slate-500 uppercase">or</span>
-            <div className="flex-grow border-t border-slate-800"></div>
-          </div>
-
-          <a
-            href="/oauth2/authorization/google"
-            className="w-full flex items-center justify-center gap-2 py-2.5 rounded-lg bg-white hover:bg-slate-100 text-slate-900 font-medium text-sm transition"
-          >
-            Continue with Google
-          </a>
-        </form>
+            <p className="text-[11px] text-center text-slate-400 pt-1">
+              Note: Free-tier backend may take ~30s to wake on the very first request.
+            </p>
+          </form>
+        </div>
       </div>
     </div>
   );
