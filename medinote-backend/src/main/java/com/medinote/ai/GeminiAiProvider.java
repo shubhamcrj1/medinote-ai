@@ -34,7 +34,7 @@ public class GeminiAiProvider implements AiProvider {
         this.fallback = fallback;
         var factory = new org.springframework.http.client.SimpleClientHttpRequestFactory();
         factory.setConnectTimeout(java.time.Duration.ofSeconds(5));
-        factory.setReadTimeout(java.time.Duration.ofSeconds(20));
+        factory.setReadTimeout(java.time.Duration.ofSeconds(45));
         this.restClient = RestClient.builder().baseUrl(baseUrl).requestFactory(factory).build();
     }
 
