@@ -15,12 +15,17 @@ public class RagDtos {
             Long sourceId,
             String sourceTitle,
             String snippet,
-            double score
+            double score,
+            double vectorScore,
+            double keywordScore
     ) {}
 
     public record RagQueryResponse(
             String answer,
             String providerUsed,
-            List<Citation> citations
+            List<Citation> citations,
+            String retrievalStrategy,
+            long latencyMs,
+            boolean cacheHit
     ) {}
 }

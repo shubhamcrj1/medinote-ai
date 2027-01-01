@@ -1,14 +1,40 @@
 import { useEffect, useState } from 'react';
-import { Bot, CheckCircle2, FileSearch, FlaskConical, Send, Sparkles } from 'lucide-react';
+import {
+  AlertTriangle,
+  Bot,
+  CheckCircle2,
+  Clock,
+  FileSearch,
+  FlaskConical,
+  Printer,
+  Send,
+  ShieldAlert,
+  Sparkles,
+  Zap,
+} from 'lucide-react';
 import { api } from '../api';
-import type { Encounter, LabDocument, RagQueryResponse, TriageLevel } from '../types';
+import type {
+  BiomarkerTrendSeries,
+  Encounter,
+  LabDocument,
+  RagQueryResponse,
+  TriageLevel,
+} from '../types';
+import { BiomarkerTrends } from './BiomarkerTrends';
 import { BiomarkerBadge, TriageBadge } from './TriageBadge';
+
+const SUGGESTED_QUESTIONS = [
+  'Summarize abnormal labs and trends',
+  'What are the top red-flag symptoms?',
+  'Compare recent vitals and risk factors',
+];
 
 export function DoctorDashboard({ token }: { token: string }) {
   const [encounters, setEncounters] = useState<Encounter[]>([]);
   const [triageFilter, setTriageFilter] = useState<'ALL' | TriageLevel>('ALL');
   const [selected, setSelected] = useState<Encounter | null>(null);
   const [labs, setLabs] = useState<LabDocument[]>([]);
+  const [trends, setTrends] = useState<BiomarkerTrendSeries[]>([]);
   const [soapForm, setSoapForm] = useState({
     soapSubjective: '',
     soapObjective: '',
@@ -23,14 +49,6 @@ export function DoctorDashboard({ token }: { token: string }) {
   const [ragLoading, setRagLoading] = useState(false);
   const [ragResponse, setRagResponse] = useState<RagQueryResponse | null>(null);
 
-  const loadQueue = async () => {
-    const list = await api.listEncounters(token);
-    setEncounters(list);
-    if (list.length > 0 && !selected) {
-      selectEncounter(list[0]);
-    }
-  };
-
   const selectEncounter = async (enc: Encounter) => {
     setSelected(enc);
     setSaveMsg('');
@@ -42,12 +60,19 @@ export function DoctorDashboard({ token }: { token: string }) {
       soapPlan: enc.soapPlan || '',
       doctorNotes: enc.doctorNotes || '',
     });
-    const patientLabs = await api.listLabs(token, enc.patientId);
+    const [patientLabs, patientTrends] = await Promise.all([
+      api.listLabs(token, enc.patientId),
+      api.getLabTrends(token, enc.patientId).catch(() => []),
+    ]);
     setLabs(patientLabs);
+    setTrends(patientTrends);
   };
 
   useEffect(() => {
-    loadQueue();
+    api.listEncounters(token).then((list) => {
+      setEncounters(list);
+      if (list.length > 0) selectEncounter(list[0]);
+    });
   }, [token]);
 
   const handleSaveSoap = async (e: React.FormEvent) => {
@@ -62,7 +87,7 @@ export function DoctorDashboard({ token }: { token: string }) {
       });
       setSelected(updated);
       setEncounters((prev) => prev.map((item) => (item.id === updated.id ? updated : item)));
-      setSaveMsg('SOAP note signed off & saved.');
+      setSaveMsg('SOAP note signed off & archived to audit trail.');
     } catch (err) {
       setSaveMsg(err instanceof Error ? err.message : 'Failed to save');
     } finally {
@@ -70,12 +95,12 @@ export function DoctorDashboard({ token }: { token: string }) {
     }
   };
 
-  const handleRagSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!selected || !ragQuestion.trim()) return;
+  const runRagQuery = async (question: string) => {
+    if (!selected || !question.trim()) return;
+    setRagQuestion(question);
     setRagLoading(true);
     try {
-      const res = await api.queryRag(token, selected.patientId, ragQuestion);
+      const res = await api.queryRag(token, selected.patientId, question);
       setRagResponse(res);
     } finally {
       setRagLoading(false);
@@ -85,269 +110,359 @@ export function DoctorDashboard({ token }: { token: string }) {
   const filteredEncounters =
     triageFilter === 'ALL' ? encounters : encounters.filter((e) => e.triageLevel === triageFilter);
 
+  const criticalCount = encounters.filter((e) => e.triageLevel === 'CRITICAL').length;
+
   return (
-    <div className="grid lg:grid-cols-12 gap-6 items-start">
-      <div className="lg:col-span-4 bg-white border border-slate-200/90 rounded-2xl p-4 space-y-3 shadow-2xs">
-        <div className="flex items-center justify-between">
-          <h2 className="font-semibold text-slate-900 text-sm">Priority Triage Queue</h2>
-          <span className="text-xs font-medium text-slate-500">{filteredEncounters.length} cases</span>
+    <div className="space-y-6">
+      {/* Doctor Queue Top Banner */}
+      {criticalCount > 0 && (
+        <div className="bg-rose-50 border border-rose-200 rounded-2xl px-4 py-3 flex items-center gap-3 text-xs text-rose-800">
+          <AlertTriangle className="w-4 h-4 text-rose-600 shrink-0" />
+          <span>
+            <strong>{criticalCount} critical triage case(s)</strong> require immediate physician review.
+          </span>
         </div>
+      )}
 
-        <div className="flex flex-wrap gap-1.5">
-          {(['ALL', 'CRITICAL', 'HIGH', 'MODERATE', 'LOW'] as const).map((lvl) => (
-            <button
-              key={lvl}
-              type="button"
-              onClick={() => setTriageFilter(lvl)}
-              className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold transition cursor-pointer ${
-                triageFilter === lvl
-                  ? 'bg-teal-600 text-white'
-                  : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
-              }`}
-            >
-              {lvl}
-            </button>
-          ))}
-        </div>
-
-        <div className="space-y-2 max-h-[650px] overflow-y-auto pr-1">
-          {filteredEncounters.map((enc) => (
-            <button
-              key={enc.id}
-              onClick={() => selectEncounter(enc)}
-              className={`w-full text-left p-3.5 rounded-xl border transition cursor-pointer ${
-                selected?.id === enc.id
-                  ? 'bg-teal-50/70 border-teal-500/60 shadow-2xs'
-                  : 'bg-slate-50/60 border-slate-200/80 hover:border-slate-300 hover:bg-white'
-              }`}
-            >
-              <div className="flex items-center justify-between gap-2 mb-1">
-                <span className="font-semibold text-sm text-slate-900 truncate">{enc.patientName}</span>
-                <TriageBadge level={enc.triageLevel} />
-              </div>
-              <p className="text-xs text-slate-600 line-clamp-2">{enc.chiefComplaint}</p>
-              <div className="flex items-center justify-between mt-2 text-[11px] text-slate-400">
-                <span>Status: {enc.status}</span>
-                <span>{new Date(enc.createdAt).toLocaleDateString()}</span>
-              </div>
-            </button>
-          ))}
-        </div>
-      </div>
-
-      <div className="lg:col-span-8 space-y-6">
-        {!selected ? (
-          <div className="bg-white border border-slate-200/90 rounded-2xl p-12 text-center text-slate-500 text-sm shadow-2xs">
-            Select a patient encounter from the triage queue.
+      <div className="grid lg:grid-cols-12 gap-6 items-start">
+        {/* Priority Queue */}
+        <aside className="lg:col-span-4 bg-white border border-slate-200/80 rounded-3xl p-4 space-y-3 shadow-xs lg:sticky lg:top-24">
+          <div className="flex items-center justify-between px-1">
+            <h2 className="font-bold text-slate-900 text-sm">Priority Triage Queue</h2>
+            <span className="text-[11px] font-semibold text-slate-500">
+              {filteredEncounters.length} cases
+            </span>
           </div>
-        ) : (
-          <>
-            <div className="bg-white border border-slate-200/90 rounded-2xl p-5 sm:p-6 space-y-4 shadow-2xs">
-              <div className="flex flex-wrap items-start justify-between gap-4">
-                <div>
-                  <div className="flex items-center gap-2.5">
-                    <h2 className="text-lg font-bold text-slate-900">{selected.patientName}</h2>
-                    <TriageBadge level={selected.triageLevel} />
-                  </div>
-                  <p className="text-sm text-slate-700 font-medium mt-1">{selected.chiefComplaint}</p>
-                  <p className="text-xs text-slate-500 mt-1">{selected.symptomsDetail}</p>
-                </div>
-                <div className="text-xs text-slate-400 text-right">
-                  <div>Encounter #{selected.id}</div>
-                  <div>AI: {selected.aiProviderUsed}</div>
-                </div>
-              </div>
 
-              <div className="grid grid-cols-2 sm:grid-cols-5 gap-2.5">
-                <div className="p-3 rounded-xl bg-slate-50 border border-slate-200/70">
-                  <div className="text-[11px] text-slate-500">Heart Rate</div>
-                  <div className="text-sm font-bold text-slate-900 mt-0.5">{selected.heartRate ?? '—'} bpm</div>
-                </div>
-                <div className="p-3 rounded-xl bg-slate-50 border border-slate-200/70">
-                  <div className="text-[11px] text-slate-500">Blood Pressure</div>
-                  <div className="text-sm font-bold text-slate-900 mt-0.5">
-                    {selected.systolicBp ?? '—'}/{selected.diastolicBp ?? '—'}
-                  </div>
-                </div>
-                <div className="p-3 rounded-xl bg-slate-50 border border-slate-200/70">
-                  <div className="text-[11px] text-slate-500">Temperature</div>
-                  <div className="text-sm font-bold text-slate-900 mt-0.5">{selected.temperatureC ?? '—'} °C</div>
-                </div>
-                <div className="p-3 rounded-xl bg-slate-50 border border-slate-200/70">
-                  <div className="text-[11px] text-slate-500">SpO2</div>
-                  <div className="text-sm font-bold text-slate-900 mt-0.5">{selected.spo2 ?? '—'}%</div>
-                </div>
-                <div className="p-3 rounded-xl bg-slate-50 border border-slate-200/70">
-                  <div className="text-[11px] text-slate-500">Duration</div>
-                  <div className="text-sm font-bold text-slate-900 mt-0.5">{selected.durationDays ?? '—'} d</div>
-                </div>
-              </div>
+          <div className="flex flex-wrap gap-1.5">
+            {(['ALL', 'CRITICAL', 'HIGH', 'MODERATE', 'LOW'] as const).map((lvl) => (
+              <button
+                key={lvl}
+                type="button"
+                onClick={() => setTriageFilter(lvl)}
+                className={`px-2.5 py-1 rounded-full text-[10px] font-semibold border transition cursor-pointer ${
+                  triageFilter === lvl
+                    ? 'bg-slate-900 border-slate-900 text-white'
+                    : 'bg-slate-50 border-slate-200 text-slate-600 hover:bg-slate-100'
+                }`}
+              >
+                {lvl}
+              </button>
+            ))}
+          </div>
 
-              {selected.triageReasons.length > 0 && (
-                <div className="flex flex-wrap gap-1.5">
-                  {selected.triageReasons.map((r, i) => (
-                    <span
-                      key={i}
-                      className="text-[11px] font-medium px-2.5 py-1 rounded-lg bg-slate-100 text-slate-700"
+          <div className="space-y-2 max-h-[65vh] overflow-y-auto pr-1">
+            {filteredEncounters.map((enc) => (
+              <button
+                key={enc.id}
+                onClick={() => selectEncounter(enc)}
+                className={`w-full text-left p-3.5 rounded-2xl border transition cursor-pointer space-y-1.5 ${
+                  selected?.id === enc.id
+                    ? 'bg-teal-50/50 border-teal-300 shadow-2xs'
+                    : 'bg-white border-slate-200/70 hover:bg-slate-50'
+                }`}
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-bold text-xs text-slate-900 truncate">
+                    {enc.patientName}
+                  </span>
+                  <TriageBadge level={enc.triageLevel} />
+                </div>
+                <div className="text-xs text-slate-700 font-medium line-clamp-1">
+                  {enc.chiefComplaint}
+                </div>
+                <div className="flex items-center justify-between text-[10px] text-slate-400">
+                  <span>{enc.status}</span>
+                  <span>
+                    SpO2 {enc.spo2 ?? '--'}% · HR {enc.heartRate ?? '--'}
+                  </span>
+                </div>
+              </button>
+            ))}
+          </div>
+        </aside>
+
+        {/* Encounter Workspace */}
+        <section className="lg:col-span-8 space-y-6">
+          {!selected ? (
+            <div className="bg-white border border-slate-200/80 rounded-3xl p-12 text-center text-sm text-slate-400">
+              Select a patient encounter from the queue to review vitals, SOAP note, and clinical RAG.
+            </div>
+          ) : (
+            <>
+              {/* Header + Vitals */}
+              <div className="bg-white border border-slate-200/80 rounded-3xl p-5 sm:p-6 shadow-xs space-y-4">
+                <div className="flex flex-wrap items-start justify-between gap-3">
+                  <div>
+                    <div className="flex items-center gap-2.5">
+                      <h1 className="text-xl font-bold text-slate-900">{selected.patientName}</h1>
+                      <TriageBadge level={selected.triageLevel} />
+                    </div>
+                    <p className="text-xs text-slate-500 mt-0.5">{selected.chiefComplaint}</p>
+                  </div>
+                  <button
+                    onClick={() => window.print()}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-700 cursor-pointer"
+                  >
+                    <Printer className="w-3.5 h-3.5 text-slate-500" />
+                    Print Summary
+                  </button>
+                </div>
+
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+                  {[
+                    { label: 'Heart Rate', value: `${selected.heartRate ?? '--'} bpm` },
+                    {
+                      label: 'Blood Pressure',
+                      value: `${selected.systolicBp ?? '--'}/${selected.diastolicBp ?? '--'}`,
+                    },
+                    { label: 'Temperature', value: `${selected.temperatureC ?? '--'} °C` },
+                    { label: 'SpO2', value: `${selected.spo2 ?? '--'}%` },
+                  ].map((v) => (
+                    <div
+                      key={v.label}
+                      className="rounded-2xl bg-slate-50 border border-slate-200/70 px-3.5 py-2.5"
                     >
-                      {r}
-                    </span>
+                      <div className="text-[10px] font-semibold uppercase tracking-wider text-slate-400">
+                        {v.label}
+                      </div>
+                      <div className="text-sm font-bold text-slate-900 mt-0.5">{v.value}</div>
+                    </div>
                   ))}
                 </div>
-              )}
-            </div>
 
-            <form onSubmit={handleSaveSoap} className="bg-white border border-slate-200/90 rounded-2xl p-5 sm:p-6 space-y-4 shadow-2xs">
-              <div className="flex items-center justify-between">
-                <div className="flex items-center gap-2 font-semibold text-slate-900 text-sm">
-                  <Sparkles className="w-4 h-4 text-teal-600" />
-                  AI-Drafted SOAP Note
-                </div>
-                <span className="text-[11px] font-medium px-2.5 py-0.5 rounded-full bg-slate-100 text-slate-600">
-                  {selected.status}
-                </span>
-              </div>
-
-              {saveMsg && (
-                <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs font-medium">
-                  {saveMsg}
-                </div>
-              )}
-
-              <div className="grid sm:grid-cols-2 gap-3">
-                <div>
-                  <label className="block text-xs font-medium text-slate-600 mb-1">Subjective</label>
-                  <textarea
-                    rows={3}
-                    value={soapForm.soapSubjective}
-                    onChange={(e) => setSoapForm({ ...soapForm, soapSubjective: e.target.value })}
-                    className="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs text-slate-900 focus:bg-white focus:outline-none focus:border-teal-600"
-                  />
-                </div>
-                <div>
-                  <label className="block text-xs font-medium text-slate-600 mb-1">Objective</label>
-                  <textarea
-                    rows={3}
-                    value={soapForm.soapObjective}
-                    onChange={(e) => setSoapForm({ ...soapForm, soapObjective: e.target.value })}
-                    className="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs text-slate-900 focus:bg-white focus:outline-none focus:border-teal-600"
-                  />
-                </div>
-                <div>
-                  <label className="block text-xs font-medium text-slate-600 mb-1">Assessment</label>
-                  <textarea
-                    rows={3}
-                    value={soapForm.soapAssessment}
-                    onChange={(e) => setSoapForm({ ...soapForm, soapAssessment: e.target.value })}
-                    className="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs text-slate-900 focus:bg-white focus:outline-none focus:border-teal-600"
-                  />
-                </div>
-                <div>
-                  <label className="block text-xs font-medium text-slate-600 mb-1">Plan</label>
-                  <textarea
-                    rows={3}
-                    value={soapForm.soapPlan}
-                    onChange={(e) => setSoapForm({ ...soapForm, soapPlan: e.target.value })}
-                    className="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs text-slate-900 focus:bg-white focus:outline-none focus:border-teal-600"
-                  />
-                </div>
-              </div>
-
-              <div>
-                <label className="block text-xs font-medium text-slate-600 mb-1">Physician Sign-off Notes</label>
-                <input
-                  value={soapForm.doctorNotes}
-                  onChange={(e) => setSoapForm({ ...soapForm, doctorNotes: e.target.value })}
-                  placeholder="Add clinical instructions or follow-up orders..."
-                  className="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 border border-slate-200 text-xs text-slate-900 focus:bg-white focus:outline-none focus:border-teal-600"
-                />
-              </div>
-
-              <button
-                type="submit"
-                disabled={saving}
-                className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-teal-600 hover:bg-teal-700 text-white text-xs font-semibold shadow-xs transition cursor-pointer"
-              >
-                <CheckCircle2 className="w-4 h-4" />
-                {saving ? 'Saving...' : 'Approve & Sign Off SOAP Note'}
-              </button>
-            </form>
-
-            {labs.length > 0 && (
-              <div className="bg-white border border-slate-200/90 rounded-2xl p-5 sm:p-6 space-y-3 shadow-2xs">
-                <div className="flex items-center gap-2 font-semibold text-slate-900 text-sm">
-                  <FlaskConical className="w-4 h-4 text-sky-600" />
-                  Patient Lab Biomarkers
-                </div>
-                {labs.map((lab) => (
-                  <div key={lab.id} className="p-3.5 rounded-xl bg-slate-50/70 border border-slate-200/80 space-y-2">
-                    <div className="text-xs font-semibold text-slate-900">{lab.fileName}</div>
-                    <div className="flex flex-wrap gap-1.5">
-                      {lab.biomarkers.map((b, i) => (
-                        <div
-                          key={i}
-                          className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-white border border-slate-200 text-xs"
-                        >
-                          <span className="text-slate-600">{b.name}:</span>
-                          <span className="text-slate-900 font-semibold">
-                            {b.value} {b.unit}
-                          </span>
-                          <BiomarkerBadge status={b.status} />
+                {/* Deterministic Safety Guardrails */}
+                {selected.safetyAlerts && selected.safetyAlerts.length > 0 && (
+                  <div className="space-y-2 pt-1">
+                    {selected.safetyAlerts.map((alert, idx) => (
+                      <div
+                        key={idx}
+                        className={`rounded-2xl p-3.5 border flex items-start gap-2.5 text-xs ${
+                          alert.severity === 'CRITICAL'
+                            ? 'bg-rose-50 border-rose-200 text-rose-900'
+                            : 'bg-amber-50 border-amber-200 text-amber-900'
+                        }`}
+                      >
+                        <ShieldAlert
+                          className={`w-4 h-4 mt-0.5 shrink-0 ${
+                            alert.severity === 'CRITICAL' ? 'text-rose-600' : 'text-amber-600'
+                          }`}
+                        />
+                        <div>
+                          <div className="font-bold">{alert.title}</div>
+                          <div className="opacity-85 mt-0.5">{alert.recommendation}</div>
                         </div>
-                      ))}
-                    </div>
+                      </div>
+                    ))}
                   </div>
-                ))}
+                )}
               </div>
-            )}
 
-            <div className="bg-white border border-slate-200/90 rounded-2xl p-5 sm:p-6 space-y-4 shadow-2xs">
-              <div className="flex items-center gap-2 font-semibold text-slate-900 text-sm">
-                <Bot className="w-4 h-4 text-teal-600" />
-                Hybrid RAG Clinical Copilot
-              </div>
-              <form onSubmit={handleRagSubmit} className="flex gap-2">
-                <input
-                  value={ragQuestion}
-                  onChange={(e) => setRagQuestion(e.target.value)}
-                  placeholder="Ask about HbA1c, fever history, abnormal labs, or medications..."
-                  className="flex-1 px-3.5 py-2.5 rounded-xl bg-slate-50 border border-slate-200 text-xs text-slate-900 focus:bg-white focus:outline-none focus:border-teal-600"
-                />
-                <button
-                  type="submit"
-                  disabled={ragLoading}
-                  className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold transition cursor-pointer"
+              {/* Longitudinal Biomarker Trends */}
+              <BiomarkerTrends trends={trends} />
+
+              {/* Explainable RRF Hybrid RAG Copilot */}
+              <div className="bg-white border border-slate-200/80 rounded-3xl p-5 sm:p-6 shadow-xs space-y-4">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <h3 className="text-sm font-bold text-slate-900 flex items-center gap-2">
+                    <Bot className="w-4 h-4 text-teal-600" />
+                    Hybrid RAG Clinical Copilot
+                  </h3>
+                  <span className="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-teal-50 border border-teal-200 text-teal-700">
+                    RRF (Vector + BM25)
+                  </span>
+                </div>
+
+                <div className="flex flex-wrap gap-1.5">
+                  {SUGGESTED_QUESTIONS.map((q) => (
+                    <button
+                      key={q}
+                      type="button"
+                      onClick={() => runRagQuery(q)}
+                      className="px-2.5 py-1 rounded-full bg-slate-50 hover:bg-teal-50 border border-slate-200 hover:border-teal-200 text-[11px] font-medium text-slate-600 hover:text-teal-800 transition cursor-pointer"
+                    >
+                      {q}
+                    </button>
+                  ))}
+                </div>
+
+                <form
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    runRagQuery(ragQuestion);
+                  }}
+                  className="flex gap-2"
                 >
-                  <Send className="w-3.5 h-3.5" />
-                  {ragLoading ? 'Searching...' : 'Ask'}
-                </button>
+                  <input
+                    value={ragQuestion}
+                    onChange={(e) => setRagQuestion(e.target.value)}
+                    placeholder="Ask anything grounded in this patient's encounters & lab PDFs..."
+                    className="flex-1 px-4 py-2.5 rounded-xl border border-slate-200 text-sm focus:outline-none focus:ring-2 focus:ring-teal-500/20 focus:border-teal-400"
+                  />
+                  <button
+                    type="submit"
+                    disabled={ragLoading}
+                    className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-teal-600 hover:bg-teal-700 text-white text-xs font-semibold transition cursor-pointer disabled:opacity-60"
+                  >
+                    <Send className="w-3.5 h-3.5" />
+                    {ragLoading ? 'Thinking...' : 'Ask'}
+                  </button>
+                </form>
+
+                {ragResponse && (
+                  <div className="space-y-3 pt-2">
+                    <div className="rounded-2xl bg-slate-50 border border-slate-200/80 p-4 space-y-2">
+                      <div className="flex flex-wrap items-center justify-between gap-2 text-[10px] font-semibold text-slate-500">
+                        <span className="inline-flex items-center gap-1 text-teal-700">
+                          <Sparkles className="w-3 h-3" /> {ragResponse.providerUsed}
+                        </span>
+                        <div className="flex items-center gap-2">
+                          {ragResponse.latencyMs != null && (
+                            <span className="inline-flex items-center gap-1">
+                              <Clock className="w-3 h-3" /> {ragResponse.latencyMs} ms
+                            </span>
+                          )}
+                          {ragResponse.cacheHit && (
+                            <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-amber-100 text-amber-800">
+                              <Zap className="w-2.5 h-2.5" /> Cache Hit
+                            </span>
+                          )}
+                        </div>
+                      </div>
+                      <p className="text-xs text-slate-800 leading-relaxed whitespace-pre-wrap">
+                        {ragResponse.answer}
+                      </p>
+                    </div>
+
+                    {ragResponse.citations.length > 0 && (
+                      <div className="space-y-2">
+                        <div className="text-[11px] font-semibold text-slate-500 flex items-center gap-1.5">
+                          <FileSearch className="w-3.5 h-3.5" />
+                          Ranked Citations ({ragResponse.citations.length})
+                        </div>
+                        <div className="grid sm:grid-cols-2 gap-2.5">
+                          {ragResponse.citations.map((c, idx) => (
+                            <div
+                              key={idx}
+                              className="p-3 rounded-2xl border border-slate-200/80 bg-white text-[11px] space-y-1.5"
+                            >
+                              <div className="flex items-center justify-between gap-2 font-bold text-slate-900">
+                                <span className="truncate">
+                                  [{idx + 1}] {c.sourceTitle}
+                                </span>
+                                <span className="text-teal-700 shrink-0">RRF {c.score}</span>
+                              </div>
+                              <p className="text-slate-500 line-clamp-2">{c.snippet}</p>
+                              {(c.vectorScore != null || c.keywordScore != null) && (
+                                <div className="flex items-center gap-3 text-[10px] text-slate-400 pt-1">
+                                  <span>Vec: {c.vectorScore ?? 0}</span>
+                                  <span>Lex: {c.keywordScore ?? 0}</span>
+                                </div>
+                              )}
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                )}
+              </div>
+
+              {/* SOAP Note Editor */}
+              <form
+                onSubmit={handleSaveSoap}
+                className="bg-white border border-slate-200/80 rounded-3xl p-5 sm:p-6 shadow-xs space-y-4"
+              >
+                <div className="flex items-center justify-between">
+                  <h3 className="text-sm font-bold text-slate-900">Clinical SOAP Sign-Off</h3>
+                  <span className="text-[11px] text-slate-400">Optimistic lock v{selected.version}</span>
+                </div>
+
+                {saveMsg && (
+                  <div className="p-3 rounded-xl bg-teal-50 border border-teal-200 text-teal-800 text-xs font-medium flex items-center gap-2">
+                    <CheckCircle2 className="w-4 h-4 shrink-0" />
+                    {saveMsg}
+                  </div>
+                )}
+
+                <div className="grid sm:grid-cols-2 gap-4">
+                  {[
+                    { key: 'soapSubjective', label: 'Subjective' },
+                    { key: 'soapObjective', label: 'Objective' },
+                    { key: 'soapAssessment', label: 'Assessment' },
+                    { key: 'soapPlan', label: 'Plan' },
+                  ].map((field) => (
+                    <div key={field.key}>
+                      <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-1.5">
+                        {field.label}
+                      </label>
+                      <textarea
+                        rows={4}
+                        value={soapForm[field.key as keyof typeof soapForm]}
+                        onChange={(e) =>
+                          setSoapForm({ ...soapForm, [field.key]: e.target.value })
+                        }
+                        className="w-full px-3.5 py-2.5 rounded-2xl border border-slate-200 text-xs leading-relaxed focus:outline-none focus:ring-2 focus:ring-teal-500/20 focus:border-teal-400"
+                      />
+                    </div>
+                  ))}
+                </div>
+
+                <div className="flex justify-end">
+                  <button
+                    type="submit"
+                    disabled={saving}
+                    className="inline-flex items-center gap-1.5 px-5 py-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold transition cursor-pointer disabled:opacity-60"
+                  >
+                    <CheckCircle2 className="w-3.5 h-3.5" />
+                    {saving ? 'Signing off...' : 'Sign Off SOAP Note'}
+                  </button>
+                </div>
               </form>
 
-              {ragResponse && (
-                <div className="space-y-3 pt-1">
-                  <div className="p-4 rounded-xl bg-teal-50/60 border border-teal-200/80 text-xs text-slate-800 whitespace-pre-line leading-relaxed">
-                    {ragResponse.answer}
-                  </div>
-                  <div className="space-y-2">
-                    <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-400 flex items-center gap-1">
-                      <FileSearch className="w-3.5 h-3.5" />
-                      Grounded Citations ({ragResponse.providerUsed})
-                    </div>
-                    {ragResponse.citations.map((c, idx) => (
-                      <div key={idx} className="p-3 rounded-xl bg-slate-50 border border-slate-200/80 text-xs">
-                        <div className="flex items-center justify-between text-teal-700 font-semibold mb-1">
-                          <span>{c.sourceTitle}</span>
-                          <span className="text-slate-400 font-normal">score: {c.score}</span>
+              {/* Recent Lab Documents */}
+              {labs.length > 0 && (
+                <div className="bg-white border border-slate-200/80 rounded-3xl p-5 sm:p-6 shadow-xs space-y-3">
+                  <h3 className="text-sm font-bold text-slate-900 flex items-center gap-2">
+                    <FlaskConical className="w-4 h-4 text-teal-600" />
+                    Extracted Lab Reports ({labs.length})
+                  </h3>
+                  <div className="space-y-3">
+                    {labs.map((doc) => (
+                      <div
+                        key={doc.id}
+                        className="rounded-2xl border border-slate-200/70 bg-slate-50/60 p-4 space-y-2.5"
+                      >
+                        <div className="flex items-center justify-between gap-2 text-xs">
+                          <span className="font-bold text-slate-900">{doc.fileName}</span>
+                          <span className="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-white border border-slate-200 text-slate-600">
+                            {doc.status}
+                          </span>
                         </div>
-                        <p className="text-slate-600">{c.snippet}</p>
+                        {doc.biomarkers.length > 0 && (
+                          <div className="flex flex-wrap gap-1.5">
+                            {doc.biomarkers.map((b, i) => (
+                              <div
+                                key={i}
+                                className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl bg-white border border-slate-200/80 text-[11px]"
+                              >
+                                <span className="font-semibold text-slate-800">{b.name}</span>
+                                <span className="text-slate-500">
+                                  {b.value} {b.unit}
+                                </span>
+                                <BiomarkerBadge status={b.status} />
+                              </div>
+                            ))}
+                          </div>
+                        )}
                       </div>
                     ))}
                   </div>
                 </div>
               )}
-            </div>
-          </>
-        )}
+            </>
+          )}
+        </section>
       </div>
     </div>
   );

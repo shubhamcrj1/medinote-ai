@@ -39,6 +39,14 @@ public class LabDocumentController {
         return labDocumentService.listDocuments(currentUser, patientId);
     }
 
+    @GetMapping("/trends")
+    public List<com.medinote.dto.LabDtos.BiomarkerTrendSeries> trends(
+            @AuthenticationPrincipal User currentUser,
+            @RequestParam(required = false) Long patientId
+    ) {
+        return labDocumentService.getBiomarkerTrends(currentUser, patientId);
+    }
+
     @GetMapping("/{id}")
     public LabDocumentResponse getOne(
             @AuthenticationPrincipal User currentUser,

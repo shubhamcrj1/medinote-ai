@@ -8,19 +8,32 @@ import com.medinote.domain.DocumentChunk;
 import com.medinote.dto.RagDtos.Citation;
 import com.medinote.dto.RagDtos.RagQueryResponse;
 import com.medinote.repository.DocumentChunkRepository;
-import org.springframework.cache.annotation.CacheEvict;
-import org.springframework.cache.annotation.Cacheable;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.util.*;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicLong;
 
+/**
+ * Hybrid RAG service combining dense vector cosine similarity and keyword relevance
+ * via Reciprocal Rank Fusion (RRF), with per-patient scoped caching and observability metrics.
+ */
 @Service
 public class HybridRagService {
+
+    private static final double RRF_K = 60.0;
 
     private final DocumentChunkRepository chunkRepository;
     private final AiProviderRouter aiProviderRouter;
     private final ObjectMapper objectMapper;
+
+    // Per-patient scoped query cache (patientId -> normalizedQuery -> cached response)
+    private final ConcurrentHashMap<Long, ConcurrentHashMap<String, RagQueryResponse>> patientCache =
+            new ConcurrentHashMap<>();
+    private final AtomicLong totalQueries = new AtomicLong(0);
+    private final AtomicLong cacheHits = new AtomicLong(0);
+    private final AtomicLong cumulativeLatencyMs = new AtomicLong(0);
 
     public HybridRagService(
             DocumentChunkRepository chunkRepository,
@@ -33,7 +46,6 @@ public class HybridRagService {
     }
 
     @Transactional
-    @CacheEvict(value = "ragQueries", allEntries = true)
     public void indexContent(Long patientId, String sourceType, Long sourceId, String sourceTitle, String text) {
         if (text == null || text.isBlank()) return;
         chunkRepository.deleteBySourceTypeAndSourceId(sourceType, sourceId);
@@ -58,55 +70,122 @@ public class HybridRagService {
                         .warn("Failed to index chunk {} for {} #{}: {}", i, sourceType, sourceId, e.getMessage());
             }
         }
+        // Scoped eviction: only clear cache entries for this patient
+        patientCache.remove(patientId);
     }
 
-    @Cacheable(value = "ragQueries", key = "#patientId + ':' + #question.toLowerCase()")
     public RagQueryResponse queryPatientHistory(Long patientId, String question) {
+        long startNs = System.nanoTime();
+        totalQueries.incrementAndGet();
+        String normKey = question == null ? "" : question.trim().toLowerCase(Locale.ROOT);
+
+        ConcurrentHashMap<String, RagQueryResponse> scoped = patientCache.get(patientId);
+        if (scoped != null) {
+            RagQueryResponse cached = scoped.get(normKey);
+            if (cached != null) {
+                cacheHits.incrementAndGet();
+                long hitMs = Math.max(1, (System.nanoTime() - startNs) / 1_000_000L);
+                cumulativeLatencyMs.addAndGet(hitMs);
+                return new RagQueryResponse(
+                        cached.answer(), cached.providerUsed(), cached.citations(),
+                        cached.retrievalStrategy(), hitMs, true
+                );
+            }
+        }
+
         AiProvider provider = aiProviderRouter.resolve();
         List<DocumentChunk> allChunks = chunkRepository.findByPatientId(patientId);
         if (allChunks.isEmpty()) {
+            long ms = Math.max(1, (System.nanoTime() - startNs) / 1_000_000L);
+            cumulativeLatencyMs.addAndGet(ms);
             return new RagQueryResponse(
                     "No clinical encounters or lab documents have been indexed for this patient yet.",
                     provider.getProviderName(),
-                    List.of()
+                    List.of(),
+                    "RRF (Vector + BM25-Lexical)",
+                    ms,
+                    false
             );
         }
 
         double[] queryVec = provider.embed(question);
         Set<String> queryTerms = tokenize(question);
 
-        record ScoredChunk(DocumentChunk chunk, double score) {}
-        List<ScoredChunk> scored = new ArrayList<>();
-
+        record ChunkMetrics(DocumentChunk chunk, double vecScore, double kwScore) {}
+        List<ChunkMetrics> metrics = new ArrayList<>(allChunks.size());
         for (DocumentChunk chunk : allChunks) {
             double vecScore = cosineSimilarity(queryVec, parseEmbedding(chunk.getEmbeddingJson()));
-            double kwScore = keywordOverlap(queryTerms, tokenize(chunk.getContent()));
-            double hybridScore = (0.65 * vecScore) + (0.35 * kwScore);
-            scored.add(new ScoredChunk(chunk, hybridScore));
+            double kwScore = lexicalScore(queryTerms, tokenize(chunk.getContent()));
+            metrics.add(new ChunkMetrics(chunk, vecScore, kwScore));
         }
 
-        scored.sort((a, b) -> Double.compare(b.score(), a.score()));
-        List<ScoredChunk> topK = scored.stream().limit(4).toList();
+        // Rank independently by vector similarity and lexical relevance for RRF
+        List<ChunkMetrics> byVector = new ArrayList<>(metrics);
+        byVector.sort((a, b) -> Double.compare(b.vecScore(), a.vecScore()));
+        List<ChunkMetrics> byKeyword = new ArrayList<>(metrics);
+        byKeyword.sort((a, b) -> Double.compare(b.kwScore(), a.kwScore()));
 
-        List<String> snippets = topK.stream()
-                .map(s -> "[" + s.chunk().getSourceTitle() + "] " + s.chunk().getContent())
-                .toList();
+        Map<Long, Double> rrfScores = new HashMap<>();
+        for (int rank = 0; rank < byVector.size(); rank++) {
+            Long id = byVector.get(rank).chunk().getId();
+            rrfScores.merge(id, 1.0 / (RRF_K + rank + 1), Double::sum);
+        }
+        for (int rank = 0; rank < byKeyword.size(); rank++) {
+            Long id = byKeyword.get(rank).chunk().getId();
+            rrfScores.merge(id, 1.0 / (RRF_K + rank + 1), Double::sum);
+        }
+
+        metrics.sort((a, b) -> Double.compare(
+                rrfScores.getOrDefault(b.chunk().getId(), 0.0),
+                rrfScores.getOrDefault(a.chunk().getId(), 0.0)
+        ));
+
+        List<ChunkMetrics> topK = metrics.stream().limit(4).toList();
+        List<String> snippets = new ArrayList<>();
+        for (int i = 0; i < topK.size(); i++) {
+            ChunkMetrics m = topK.get(i);
+            snippets.add("[" + (i + 1) + "] [" + m.chunk().getSourceTitle() + "] " + m.chunk().getContent());
+        }
 
         String answer = provider.answerClinicalQuery(question, snippets);
 
         List<Citation> citations = topK.stream()
-                .map(s -> new Citation(
-                        s.chunk().getSourceType(),
-                        s.chunk().getSourceId(),
-                        s.chunk().getSourceTitle(),
-                        s.chunk().getContent().length() > 220
-                                ? s.chunk().getContent().substring(0, 220) + "..."
-                                : s.chunk().getContent(),
-                        Math.round(s.score() * 1000.0) / 1000.0
+                .map(m -> new Citation(
+                        m.chunk().getSourceType(),
+                        m.chunk().getSourceId(),
+                        m.chunk().getSourceTitle(),
+                        m.chunk().getContent().length() > 240
+                                ? m.chunk().getContent().substring(0, 240) + "..."
+                                : m.chunk().getContent(),
+                        round3(rrfScores.getOrDefault(m.chunk().getId(), 0.0) * 30.0),
+                        round3(m.vecScore()),
+                        round3(m.kwScore())
                 ))
                 .toList();
 
-        return new RagQueryResponse(answer, provider.getProviderName(), citations);
+        long elapsedMs = Math.max(1, (System.nanoTime() - startNs) / 1_000_000L);
+        cumulativeLatencyMs.addAndGet(elapsedMs);
+
+        RagQueryResponse response = new RagQueryResponse(
+                answer, provider.getProviderName(), citations,
+                "RRF (Vector + BM25-Lexical)", elapsedMs, false
+        );
+        patientCache.computeIfAbsent(patientId, k -> new ConcurrentHashMap<>()).put(normKey, response);
+        return response;
+    }
+
+    public Map<String, Object> getMetrics() {
+        long queries = totalQueries.get();
+        long hits = cacheHits.get();
+        double hitRate = queries == 0 ? 0.0 : Math.round((hits * 1000.0) / queries) / 10.0;
+        long avgLatency = queries == 0 ? 0 : cumulativeLatencyMs.get() / queries;
+        return Map.of(
+                "totalQueries", queries,
+                "cacheHits", hits,
+                "cacheHitRatePct", hitRate,
+                "avgLatencyMs", avgLatency,
+                "cachedPatients", patientCache.size()
+        );
     }
 
     private List<String> chunkText(String text, int maxChars, int overlap) {
@@ -139,7 +218,7 @@ public class HybridRagService {
             normB += b[i] * b[i];
         }
         if (normA == 0 || normB == 0) return 0.0;
-        return dot / (Math.sqrt(normA) * Math.sqrt(normB));
+        return Math.max(0.0, dot / (Math.sqrt(normA) * Math.sqrt(normB)));
     }
 
     private Set<String> tokenize(String text) {
@@ -151,9 +230,16 @@ public class HybridRagService {
         return set;
     }
 
-    private double keywordOverlap(Set<String> queryTerms, Set<String> docTerms) {
+    private double lexicalScore(Set<String> queryTerms, Set<String> docTerms) {
         if (queryTerms.isEmpty() || docTerms.isEmpty()) return 0.0;
         long matches = queryTerms.stream().filter(docTerms::contains).count();
-        return (double) matches / queryTerms.size();
+        // Saturating BM25-style TF proxy normalized over query length
+        double tf = (double) matches;
+        double k1 = 1.2;
+        return Math.min(1.0, ((tf * (k1 + 1.0)) / (tf + k1)) / Math.max(1.0, queryTerms.size()));
+    }
+
+    private double round3(double v) {
+        return Math.round(v * 1000.0) / 1000.0;
     }
 }

@@ -12,6 +12,13 @@ export interface AuthUser {
   specialty?: string;
 }
 
+export interface SafetyAlert {
+  severity: 'CRITICAL' | 'HIGH' | string;
+  category: string;
+  title: string;
+  recommendation: string;
+}
+
 export interface Encounter {
   id: number;
   patientId: number;
@@ -29,6 +36,7 @@ export interface Encounter {
   spo2?: number;
   triageLevel: TriageLevel;
   triageReasons: string[];
+  safetyAlerts?: SafetyAlert[];
   status: EncounterStatus;
   soapSubjective: string;
   soapObjective: string;
@@ -48,6 +56,25 @@ export interface BiomarkerResult {
   unit: string;
   referenceRange: string;
   status: 'NORMAL' | 'HIGH' | 'LOW' | 'CRITICAL';
+}
+
+export interface BiomarkerTrendPoint {
+  documentId: number;
+  fileName: string;
+  value: number;
+  status: 'NORMAL' | 'HIGH' | 'LOW' | 'CRITICAL';
+  recordedAt: string;
+}
+
+export interface BiomarkerTrendSeries {
+  name: string;
+  unit: string;
+  referenceRange: string;
+  latestValue: number;
+  latestStatus: 'NORMAL' | 'HIGH' | 'LOW' | 'CRITICAL';
+  deltaPct: number | null;
+  direction: 'RISING' | 'FALLING' | 'STABLE';
+  points: BiomarkerTrendPoint[];
 }
 
 export interface LabDocument {
@@ -73,12 +100,17 @@ export interface Citation {
   sourceTitle: string;
   snippet: string;
   score: number;
+  vectorScore?: number;
+  keywordScore?: number;
 }
 
 export interface RagQueryResponse {
   answer: string;
   providerUsed: string;
   citations: Citation[];
+  retrievalStrategy?: string;
+  latencyMs?: number;
+  cacheHit?: boolean;
 }
 
 export interface AuditLog {
@@ -90,4 +122,20 @@ export interface AuditLog {
   resourceId?: string;
   details?: string;
   createdAt: string;
+}
+
+export interface AdminMetrics {
+  activeAiProvider: string;
+  totalEncounters: number;
+  triageDistribution: Record<string, number>;
+  totalLabDocuments: number;
+  criticalLabDocuments: number;
+  totalPatients: number;
+  rag: {
+    totalQueries: number;
+    cacheHits: number;
+    cacheHitRatePct: number;
+    avgLatencyMs: number;
+    cachedPatients: number;
+  };
 }

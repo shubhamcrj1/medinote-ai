@@ -29,4 +29,23 @@ public class LabDtos {
             Instant createdAt,
             Instant processedAt
     ) {}
+
+    public record BiomarkerTrendPoint(
+            Long documentId,
+            String fileName,
+            double value,
+            String status,
+            Instant recordedAt
+    ) {}
+
+    public record BiomarkerTrendSeries(
+            String name,
+            String unit,
+            String referenceRange,
+            double latestValue,
+            String latestStatus,
+            Double deltaPct,
+            String direction, // RISING | FALLING | STABLE
+            List<BiomarkerTrendPoint> points
+    ) {}
 }

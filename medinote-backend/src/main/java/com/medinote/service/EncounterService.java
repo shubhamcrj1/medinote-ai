@@ -12,6 +12,7 @@ import com.medinote.dto.LabDtos.BiomarkerResult;
 import com.medinote.rag.HybridRagService;
 import com.medinote.repository.ClinicalEncounterRepository;
 import com.medinote.repository.LabDocumentRepository;
+import com.medinote.triage.ClinicalSafetyService;
 import com.medinote.triage.TriageRuleEngine;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.stereotype.Service;
@@ -27,6 +28,7 @@ public class EncounterService {
     private final ClinicalEncounterRepository encounterRepository;
     private final LabDocumentRepository labDocumentRepository;
     private final TriageRuleEngine triageRuleEngine;
+    private final ClinicalSafetyService clinicalSafetyService;
     private final AiProviderRouter aiProviderRouter;
     private final HybridRagService hybridRagService;
     private final AuditService auditService;
@@ -36,6 +38,7 @@ public class EncounterService {
             ClinicalEncounterRepository encounterRepository,
             LabDocumentRepository labDocumentRepository,
             TriageRuleEngine triageRuleEngine,
+            ClinicalSafetyService clinicalSafetyService,
             AiProviderRouter aiProviderRouter,
             HybridRagService hybridRagService,
             AuditService auditService,
@@ -44,6 +47,7 @@ public class EncounterService {
         this.encounterRepository = encounterRepository;
         this.labDocumentRepository = labDocumentRepository;
         this.triageRuleEngine = triageRuleEngine;
+        this.clinicalSafetyService = clinicalSafetyService;
         this.aiProviderRouter = aiProviderRouter;
         this.hybridRagService = hybridRagService;
         this.auditService = auditService;
@@ -154,6 +158,12 @@ public class EncounterService {
         List<String> reasons = (e.getTriageReasons() == null || e.getTriageReasons().isBlank())
                 ? List.of()
                 : Arrays.stream(e.getTriageReasons().split("\\|")).map(String::trim).toList();
+        List<BiomarkerResult> patientLabs = loadRecentPatientBiomarkers(e.getPatient().getId());
+        var safetyAlerts = clinicalSafetyService.evaluate(
+                e.getChiefComplaint(), e.getSymptomsDetail(),
+                e.getHeartRate(), e.getSystolicBp(), e.getTemperatureC(), e.getSpo2(),
+                patientLabs
+        );
         return new EncounterResponse(
                 e.getId(),
                 e.getPatient().getId(),
@@ -171,6 +181,7 @@ public class EncounterService {
                 e.getSpo2(),
                 e.getTriageLevel(),
                 reasons,
+                safetyAlerts,
                 e.getStatus(),
                 e.getSoapSubjective(),
                 e.getSoapObjective(),

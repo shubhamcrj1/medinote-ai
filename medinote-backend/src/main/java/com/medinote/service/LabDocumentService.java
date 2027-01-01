@@ -107,4 +107,59 @@ public class LabDocumentService {
                 doc.getProcessedAt()
         );
     }
+
+    @Transactional(readOnly = true)
+    public List<com.medinote.dto.LabDtos.BiomarkerTrendSeries> getBiomarkerTrends(User currentUser, Long patientIdFilter) {
+        Long targetPatientId = currentUser.getRole() == Role.PATIENT
+                ? currentUser.getId()
+                : patientIdFilter;
+        List<LabDocument> docs = targetPatientId != null
+                ? labDocumentRepository.findByPatientIdOrderByCreatedAtDesc(targetPatientId)
+                : labDocumentRepository.findAllByOrderByCreatedAtDesc();
+
+        // Chronological order (oldest -> newest)
+        List<LabDocument> ordered = new java.util.ArrayList<>(docs);
+        java.util.Collections.reverse(ordered);
+
+        java.util.Map<String, java.util.List<com.medinote.dto.LabDtos.BiomarkerTrendPoint>> pointsByName = new java.util.LinkedHashMap<>();
+        java.util.Map<String, BiomarkerResult> metaByName = new java.util.HashMap<>();
+
+        for (LabDocument doc : ordered) {
+            if (doc.getBiomarkersJson() == null) continue;
+            try {
+                List<BiomarkerResult> parsed = objectMapper.readValue(doc.getBiomarkersJson(), new TypeReference<>() {});
+                for (BiomarkerResult b : parsed) {
+                    metaByName.put(b.name(), b);
+                    pointsByName.computeIfAbsent(b.name(), k -> new java.util.ArrayList<>())
+                            .add(new com.medinote.dto.LabDtos.BiomarkerTrendPoint(
+                                    doc.getId(), doc.getFileName(), b.value(), b.status(),
+                                    doc.getProcessedAt() != null ? doc.getProcessedAt() : doc.getCreatedAt()
+                            ));
+                }
+            } catch (Exception ignored) {}
+        }
+
+        List<com.medinote.dto.LabDtos.BiomarkerTrendSeries> series = new java.util.ArrayList<>();
+        for (var entry : pointsByName.entrySet()) {
+            var pts = entry.getValue();
+            if (pts.isEmpty()) continue;
+            BiomarkerResult latestMeta = metaByName.get(entry.getKey());
+            var latest = pts.get(pts.size() - 1);
+            Double deltaPct = null;
+            String direction = "STABLE";
+            if (pts.size() >= 2) {
+                double prev = pts.get(pts.size() - 2).value();
+                if (Math.abs(prev) > 0.0001) {
+                    deltaPct = Math.round(((latest.value() - prev) / prev) * 1000.0) / 10.0;
+                    if (deltaPct > 1.5) direction = "RISING";
+                    else if (deltaPct < -1.5) direction = "FALLING";
+                }
+            }
+            series.add(new com.medinote.dto.LabDtos.BiomarkerTrendSeries(
+                    entry.getKey(), latestMeta.unit(), latestMeta.referenceRange(),
+                    latest.value(), latest.status(), deltaPct, direction, pts
+            ));
+        }
+        return series;
+    }
 }

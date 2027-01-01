@@ -1,6 +1,8 @@
 import type {
+  AdminMetrics,
   AuthUser,
   AuditLog,
+  BiomarkerTrendSeries,
   Encounter,
   LabDocument,
   RagQueryResponse,
@@ -102,6 +104,13 @@ export const api = {
       token
     ),
 
+  getLabTrends: (token: string, patientId?: number) =>
+    request<BiomarkerTrendSeries[]>(
+      patientId ? `/labs/trends?patientId=${patientId}` : '/labs/trends',
+      {},
+      token
+    ),
+
   uploadLab: (token: string, file: File) => {
     const formData = new FormData();
     formData.append('file', file);
@@ -121,4 +130,7 @@ export const api = {
 
   getAuditLogs: (token: string) =>
     request<AuditLog[]>('/admin/audit-logs', {}, token),
+
+  getAdminMetrics: (token: string) =>
+    request<AdminMetrics>('/admin/metrics', {}, token),
 };

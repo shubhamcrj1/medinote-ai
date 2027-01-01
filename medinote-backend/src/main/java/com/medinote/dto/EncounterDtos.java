@@ -2,6 +2,7 @@ package com.medinote.dto;
 
 import com.medinote.domain.EncounterStatus;
 import com.medinote.domain.TriageLevel;
+import com.medinote.triage.ClinicalSafetyService.SafetyAlert;
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotBlank;
@@ -48,6 +49,7 @@ public class EncounterDtos {
             Integer spo2,
             TriageLevel triageLevel,
             List<String> triageReasons,
+            List<SafetyAlert> safetyAlerts,
             EncounterStatus status,
             String soapSubjective,
             String soapObjective,

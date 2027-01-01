@@ -1,54 +1,40 @@
-# MediNote AI — Clinical Intake, Lab Triage & Hybrid RAG Copilot
+# MediNote AI — Clinical Intake, Lab Trends & RRF Hybrid RAG Copilot
 
-An extensible, full-stack **Java 21 + Spring Boot 3.4 + React/TypeScript** clinical intelligence platform featuring:
+A full-stack **Java 21 + Spring Boot 3.4 + React 18/TypeScript** clinical intelligence platform engineered for explainable retrieval, deterministic clinical guardrails, and longitudinal patient tracking.
 
-- **Priority Clinical Triage Engine**: Deterministic red-flag vital & symptom rules (`CRITICAL`, `HIGH`, `MODERATE`, `LOW`) combined with AI-drafted SOAP notes.
-- **Async Lab Report Pipeline**: Multipart PDF/text ingestion via Apache PDFBox (`@Async` worker pool), automated biomarker extraction with reference-range & critical-threshold flagging, and automatic RAG indexing.
-- **Hybrid RAG Clinical Copilot**: Combines vector cosine similarity + keyword overlap over patient encounters and lab documents, returning grounded answers with exact source citations and Redis/in-memory caching.
-- **Strict RBAC & Immutable Audit Trail**: Stateless JWT authentication with role-isolated access (`PATIENT`, `DOCTOR`, `ADMIN`), optimistic locking (`@Version`) on clinical encounters, and an immutable `audit_logs` trail.
-- **Extensible AI Provider SPI (`AiProvider`)**: Plug in **Google Gemini**, **Groq / OpenAI / Ollama**, or run 100% free out-of-the-box with the deterministic `MockClinicalAiProvider`.
+## Key Capabilities
 
----
+- **Deterministic Clinical Safety Guardrails (`ClinicalSafetyService`):** Flags critical hypoxia, hypertensive crisis, tachycardia, high fever, cardiopulmonary red flags, and critical lab biomarkers independently of the LLM output.
+- **Longitudinal Biomarker Trends (`/api/v1/labs/trends`):** Automatically aggregates extracted biomarkers across multiple lab uploads into chronological SVG sparklines with `%` delta badges, direction arrows, and reference-range context.
+- **RRF Hybrid RAG Copilot (`HybridRagService`):** Combines dense vector cosine similarity and BM25-style lexical relevance via **Reciprocal Rank Fusion (RRF)** with **per-patient scoped cache eviction**, latency/cache telemetry, and verifiable citation score breakdowns (`vectorScore`, `keywordScore`, `rrfScore`).
+- **Live Intake Risk Preview & Quick Scenarios:** Real-time vital-sign warning preview while typing, 1-click realistic clinical scenarios (*Acute Chest Pain*, *Diabetes Follow-Up*, *High Fever & Cough*), and smart polling until async lab extraction completes.
+- **Admin Observability & Immutable Audit Trail (`/api/v1/admin/metrics`):** Exposes triage distribution, RAG cache hit rate, average latency, critical lab counts, searchable audit logs, and CSV export.
+- **Extensible AI Provider SPI:** Seamlessly routes between **Google Gemini**, **OpenAI-compatible providers (Groq/Ollama)**, and the deterministic `MockClinicalAiProvider`.
+
+## Architecture
+
+```mermaid
+flowchart LR
+  UI["React 18 + TS Dashboards"] -->|JWT + RBAC| API["Spring Boot 3.4 API"]
+  API --> TR["TriageRuleEngine + ClinicalSafetyService"]
+  API --> LAB["Async PDFBox + Biomarker Trends"]
+  API --> RAG["HybridRagService (RRF + Scoped Cache)"]
+  RAG --> AI["AiProviderRouter (Gemini / OpenAI / Mock)"]
+  API --> OBS["Admin Observability + AuditLog"]
+  API --> DB[("PostgreSQL / pgvector / H2")]
+```
 
 ## Quick Start
 
-### Option 1: Docker Compose (PostgreSQL + pgvector + Redis + Backend + Frontend)
 ```bash
-docker compose up --build
-```
-- Frontend: `http://localhost:3000`
-- Backend API / Swagger UI: `http://localhost:8080/swagger-ui.html`
+# Backend (:8080)
+cd medinote-backend && mvn spring-boot:run
 
-### Option 2: Local Dev Mode (Zero External Dependencies)
-Backend (`dev` profile uses H2 + in-memory cache):
-```bash
-cd medinote-backend
-mvn spring-boot:run
-```
-Frontend:
-```bash
-cd medinote-frontend
-npm install && npm run dev
+# Frontend (:5173)
+cd medinote-frontend && npm install && npm run dev
 ```
 
-### Optional: Connect Free AI Keys
-```bash
-export GEMINI_API_KEY="your-free-gemini-key"
-# OR use Groq / OpenAI / Ollama:
-export OPENAI_API_KEY="your-groq-or-openai-key"
-export OPENAI_BASE_URL="https://api.groq.com/openai/v1"
-```
-
----
-
-## Demo Accounts (Password: `password123`)
+### Demo Accounts (Password: `password123`)
 - **Doctor:** `doctor@medinote.ai`
 - **Patient:** `patient@medinote.ai`
 - **Admin:** `admin@medinote.ai`
-
----
-
-## Extending MediNote
-1. **Add a new LLM Provider:** Implement `com.medinote.ai.AiProvider` and register it in `AiProviderRouter`.
-2. **Add new Lab Biomarkers:** Add a `BiomarkerRule` entry in `com.medinote.ingestion.BiomarkerExtractor`.
-3. **Add new Triage Rules:** Extend `com.medinote.triage.TriageRuleEngine`.
