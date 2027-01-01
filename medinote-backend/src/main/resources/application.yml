@@ -72,6 +72,10 @@ spring:
     redis:
       repositories:
         enabled: false
+management:
+  health:
+    redis:
+      enabled: false
 
 ---
 spring:
