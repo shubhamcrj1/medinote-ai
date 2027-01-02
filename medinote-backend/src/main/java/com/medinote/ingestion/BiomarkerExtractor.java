@@ -161,22 +161,61 @@ public class BiomarkerExtractor {
                 .findFirst()
                 .orElse(null);
 
-        ParsedRange parsed = parseReportRange(reportRangeText, value);
+        String lowerName = name != null ? name.toLowerCase(Locale.ROOT) : "";
+        String lowerUnit = unit != null ? unit.toLowerCase(Locale.ROOT) : "";
+        double effectiveValue = value;
+        String effectiveUnit = unit != null ? unit : "";
+        String effectiveDisplay = displayValue;
+        String effectiveRangeText = reportRangeText;
+
+        // Unit conversion for Indian / varying lab units
+        if (lowerName.contains("platelet")) {
+            ParsedRange rawRange = parseReportRange(reportRangeText, value);
+            boolean isLakhsUnit = lowerUnit.contains("lakh") || lowerUnit.contains("lac") || lowerUnit.contains("10^5");
+            boolean isLakhsRange = rawRange != null && rawRange.max() != null && rawRange.max() <= 10.0;
+            boolean isLikelyLakhsDecimal = (lowerUnit.isBlank() || lowerUnit.equals("x10^3/ul"))
+                    && value > 0.2 && value < 10.0 && String.valueOf(value).contains(".");
+            if (isLakhsUnit || isLakhsRange || isLikelyLakhsDecimal) {
+                effectiveValue = Math.round(value * 100.0 * 10.0) / 10.0;
+                effectiveUnit = "x10^3/uL";
+                effectiveDisplay = formatNum(effectiveValue);
+                if (rawRange != null && rawRange.max() != null && rawRange.max() <= 10.0) {
+                    effectiveRangeText = formatNum(rawRange.min() * 100.0) + " - " + formatNum(rawRange.max() * 100.0) + " x10^3/uL";
+                }
+            } else if (value >= 10000.0) {
+                effectiveValue = Math.round((value / 1000.0) * 10.0) / 10.0;
+                effectiveUnit = "x10^3/uL";
+                effectiveDisplay = formatNum(effectiveValue);
+                if (rawRange != null && rawRange.max() != null && rawRange.max() >= 10000.0) {
+                    effectiveRangeText = formatNum(rawRange.min() / 1000.0) + " - " + formatNum(rawRange.max() / 1000.0) + " x10^3/uL";
+                }
+            }
+        } else if ((lowerName.contains("wbc") || lowerName.contains("leukocyte")) && value >= 500.0) {
+            ParsedRange rawRange = parseReportRange(reportRangeText, value);
+            effectiveValue = Math.round((value / 1000.0) * 100.0) / 100.0;
+            effectiveUnit = "x10^3/uL";
+            effectiveDisplay = formatNum(effectiveValue);
+            if (rawRange != null && rawRange.max() != null && rawRange.max() >= 500.0) {
+                effectiveRangeText = formatNum(rawRange.min() / 1000.0) + " - " + formatNum(rawRange.max() / 1000.0) + " x10^3/uL";
+            }
+        }
+
+        ParsedRange parsed = parseReportRange(effectiveRangeText, effectiveValue);
         if (parsed != null) {
             String status = classifyWithBounds(
-                    value,
+                    effectiveValue,
                     parsed.min(),
                     parsed.max(),
                     matchedStandard != null ? matchedStandard.criticalLow() : null,
                     matchedStandard != null ? matchedStandard.criticalHigh() : null
             );
-            String finalUnit = (unit != null && !unit.isBlank()) ? unit
+            String finalUnit = !effectiveUnit.isBlank() ? effectiveUnit
                     : (matchedStandard != null ? matchedStandard.unit() : "");
             return new BiomarkerResult(
-                    name, value,
-                    displayValue != null && !displayValue.isBlank() ? displayValue : formatNum(value),
+                    name, effectiveValue,
+                    effectiveDisplay != null && !effectiveDisplay.isBlank() ? effectiveDisplay : formatNum(effectiveValue),
                     finalUnit,
-                    reportRangeText.trim(),
+                    effectiveRangeText.trim(),
                     "REPORT",
                     status
             );
@@ -184,13 +223,13 @@ public class BiomarkerExtractor {
 
         if (matchedStandard != null) {
             String status = classifyWithBounds(
-                    value, matchedStandard.minNormal(), matchedStandard.maxNormal(),
+                    effectiveValue, matchedStandard.minNormal(), matchedStandard.maxNormal(),
                     matchedStandard.criticalLow(), matchedStandard.criticalHigh());
-            String finalUnit = (unit != null && !unit.isBlank()) ? unit : matchedStandard.unit();
+            String finalUnit = !effectiveUnit.isBlank() ? effectiveUnit : matchedStandard.unit();
             String rangeLabel = matchedStandard.minNormal() + " - " + matchedStandard.maxNormal() + " " + finalUnit;
             return new BiomarkerResult(
-                    name, value,
-                    displayValue != null && !displayValue.isBlank() ? displayValue : formatNum(value),
+                    name, effectiveValue,
+                    effectiveDisplay != null && !effectiveDisplay.isBlank() ? effectiveDisplay : formatNum(effectiveValue),
                     finalUnit,
                     rangeLabel.trim(),
                     "STANDARD",
@@ -199,11 +238,11 @@ public class BiomarkerExtractor {
         }
 
         return new BiomarkerResult(
-                name, value,
-                displayValue != null && !displayValue.isBlank() ? displayValue : formatNum(value),
-                unit != null ? unit : "",
-                reportRangeText != null && !reportRangeText.isBlank() ? reportRangeText : "Not specified",
-                reportRangeText != null && !reportRangeText.isBlank() ? "REPORT" : "STANDARD",
+                name, effectiveValue,
+                effectiveDisplay != null && !effectiveDisplay.isBlank() ? effectiveDisplay : formatNum(effectiveValue),
+                effectiveUnit,
+                effectiveRangeText != null && !effectiveRangeText.isBlank() ? effectiveRangeText : "Not specified",
+                effectiveRangeText != null && !effectiveRangeText.isBlank() ? "REPORT" : "STANDARD",
                 "NORMAL"
         );
     }
