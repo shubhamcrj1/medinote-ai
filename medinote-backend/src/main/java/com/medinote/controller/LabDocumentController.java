@@ -31,6 +31,15 @@ public class LabDocumentController {
         return labDocumentService.uploadAndProcessAsync(currentUser, file);
     }
 
+    @PostMapping(value = "/upload-batch", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
+    @ResponseStatus(HttpStatus.ACCEPTED)
+    public List<LabDocumentResponse> uploadBatch(
+            @AuthenticationPrincipal User currentUser,
+            @RequestPart("files") List<MultipartFile> files
+    ) throws IOException {
+        return labDocumentService.uploadBatchAndProcessAsync(currentUser, files);
+    }
+
     @GetMapping
     public List<LabDocumentResponse> list(
             @AuthenticationPrincipal User currentUser,

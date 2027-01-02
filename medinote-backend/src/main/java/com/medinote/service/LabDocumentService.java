@@ -60,6 +60,16 @@ public class LabDocumentService {
         return toResponse(doc);
     }
 
+    public List<LabDocumentResponse> uploadBatchAndProcessAsync(User patient, List<MultipartFile> files) throws IOException {
+        List<LabDocumentResponse> responses = new java.util.ArrayList<>();
+        for (MultipartFile file : files) {
+            if (file != null && !file.isEmpty()) {
+                responses.add(uploadAndProcessAsync(patient, file));
+            }
+        }
+        return responses;
+    }
+
     @Transactional(readOnly = true)
     public List<LabDocumentResponse> listDocuments(User currentUser, Long patientIdFilter) {
         List<LabDocument> docs;

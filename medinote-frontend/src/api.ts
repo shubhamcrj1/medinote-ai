@@ -150,6 +150,16 @@ export const api = {
     );
   },
 
+  uploadLabsBatch: (token: string, files: File[]) => {
+    const formData = new FormData();
+    files.forEach((f) => formData.append('files', f));
+    return request<LabDocument[]>(
+      '/labs/upload-batch',
+      { method: 'POST', body: formData },
+      token
+    );
+  },
+
   queryRag: (token: string, patientId: number, question: string) =>
     request<RagQueryResponse>(
       '/rag/query',

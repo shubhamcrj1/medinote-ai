@@ -156,7 +156,12 @@ public class EncounterService {
         encounter.setSoapAssessment(req.soapAssessment());
         encounter.setSoapPlan(req.soapPlan());
         encounter.setDoctorNotes(req.doctorNotes());
-        encounter.setStatus(req.status() != null ? req.status() : EncounterStatus.REVIEWED);
+        EncounterStatus nextStatus = req.status() != null ? req.status() : EncounterStatus.REVIEWED;
+        encounter.setStatus(nextStatus);
+        if (nextStatus == EncounterStatus.REVIEWED) {
+            encounter.setDoctorApprovalStatus("APPROVED");
+            encounter.setDoctorApprovedAt(Instant.now());
+        }
         encounter = encounterRepository.save(encounter);
 
         auditService.log(doctor, "SOAP_REVIEWED", "ENCOUNTER", String.valueOf(id),
@@ -188,7 +193,24 @@ public class EncounterService {
         encounter.setFollowUpQuestionsJson(writeJson(List.of()));
         encounter.setRecommendedMedsJson(writeJson(checkedMeds));
         encounter.setDoctorApprovalStatus("PENDING_DOCTOR_APPROVAL");
+        if (!assessment.possibleCauses().isEmpty()) {
+            var topCause = assessment.possibleCauses().get(0);
+            encounter.setSoapAssessment(
+                    "Refined after follow-up (" + assessment.confidenceScore() + "% confidence): "
+                            + topCause.condition() + " — " + topCause.reasoning());
+        }
         encounter = encounterRepository.save(encounter);
+
+        hybridRagService.indexContent(
+                encounter.getPatient().getId(),
+                "ENCOUNTER",
+                encounter.getId(),
+                "Encounter #" + encounter.getId() + ": " + encounter.getChiefComplaint(),
+                "Chief Complaint: " + encounter.getChiefComplaint()
+                        + "\nSymptoms: " + encounter.getSymptomsDetail()
+                        + "\nFollow-Up Answers: " + req.answers()
+                        + "\nSOAP Assessment: " + encounter.getSoapAssessment()
+        );
 
         auditService.log(currentUser, "FOLLOWUP_SUBMITTED", "ENCOUNTER", String.valueOf(id),
                 "RefinedConfidence=" + assessment.confidenceScore());
@@ -236,16 +258,19 @@ public class EncounterService {
     }
 
     private List<BiomarkerResult> loadRecentPatientBiomarkers(Long patientId) {
-        List<BiomarkerResult> results = new ArrayList<>();
+        Map<String, BiomarkerResult> latestByName = new java.util.LinkedHashMap<>();
         List<LabDocument> docs = labDocumentRepository.findByPatientIdOrderByCreatedAtDesc(patientId);
-        for (LabDocument doc : docs.stream().limit(3).toList()) {
+        for (LabDocument doc : docs) {
             if (doc.getBiomarkersJson() != null) {
                 try {
-                    results.addAll(objectMapper.readValue(doc.getBiomarkersJson(), new TypeReference<>() {}));
+                    List<BiomarkerResult> parsed = objectMapper.readValue(doc.getBiomarkersJson(), new TypeReference<>() {});
+                    for (BiomarkerResult b : parsed) {
+                        latestByName.putIfAbsent(b.name(), b);
+                    }
                 } catch (Exception ignored) {}
             }
         }
-        return results;
+        return new ArrayList<>(latestByName.values());
     }
 
     private String writeJson(Object value) {
