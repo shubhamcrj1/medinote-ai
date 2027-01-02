@@ -100,6 +100,7 @@ public class LabDocumentService {
                 biomarkers = objectMapper.readValue(doc.getBiomarkersJson(), new TypeReference<>() {});
             } catch (Exception ignored) {}
         }
+        var progress = labProcessingWorker.getProgress(doc.getId(), doc.getStatus());
         return new LabDocumentResponse(
                 doc.getId(),
                 doc.getPatient().getId(),
@@ -108,6 +109,8 @@ public class LabDocumentService {
                 doc.getFileName(),
                 doc.getContentType(),
                 doc.getStatus(),
+                progress.stage(),
+                progress.progressPct(),
                 biomarkers,
                 doc.getAbnormalCount(),
                 doc.isCriticalFlag(),
@@ -139,6 +142,7 @@ public class LabDocumentService {
             try {
                 List<BiomarkerResult> parsed = objectMapper.readValue(doc.getBiomarkersJson(), new TypeReference<>() {});
                 for (BiomarkerResult b : parsed) {
+                    if ("Qualitative".equalsIgnoreCase(b.unit()) || b.value() <= 0) continue;
                     metaByName.put(b.name(), b);
                     pointsByName.computeIfAbsent(b.name(), k -> new java.util.ArrayList<>())
                             .add(new com.medinote.dto.LabDtos.BiomarkerTrendPoint(

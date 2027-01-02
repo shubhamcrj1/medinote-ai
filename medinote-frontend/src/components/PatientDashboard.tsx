@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   Activity,
   AlertTriangle,
@@ -16,11 +16,41 @@ import {
   ShieldCheck,
   Sparkles,
   Upload,
+  X,
 } from 'lucide-react';
 import { api } from '../api';
-import type { BiomarkerTrendSeries, Encounter, LabDocument } from '../types';
+import type { BiomarkerResult, BiomarkerTrendSeries, Encounter, LabDocument } from '../types';
 import { BiomarkerTrends } from './BiomarkerTrends';
+import { ProcessingModal, type ProcessStep } from './ProcessingModal';
 import { BiomarkerBadge, TriageBadge } from './TriageBadge';
+
+const LAB_PARSE_STEPS: ProcessStep[] = [
+  { label: 'Uploading & reading image / PDF', thresholdPct: 25 },
+  { label: 'Extracting biomarkers & lab reference ranges', thresholdPct: 55 },
+  { label: 'Summarizing findings & indexing clinical RAG', thresholdPct: 85 },
+  { label: 'Finalizing unified biomarker panel', thresholdPct: 100 },
+];
+
+const LAB_FLAVOR_TEXTS = [
+  'Reading every line and lab margin like a hawk-eyed resident...',
+  'Checking report-specific reference intervals — because every lab calibrates differently...',
+  'Spotting both numeric values and qualitative markers (HLA-B27, ANA, ASO)...',
+  'Indexing your findings into our clinical memory for faster doctor review...',
+];
+
+const ASSESSMENT_STEPS: ProcessStep[] = [
+  { label: 'Scoring vitals & NEWS2 clinical acuity', thresholdPct: 28 },
+  { label: 'Correlating lab biomarkers & allergies', thresholdPct: 58 },
+  { label: 'Running safety & contraindication guardrails', thresholdPct: 84 },
+  { label: 'Finalizing differential & safe medication draft', thresholdPct: 100 },
+];
+
+const ASSESSMENT_FLAVOR_TEXTS = [
+  'Cross-checking your allergies so zero risky medications slip through...',
+  'Correlating your vitals with any uploaded lab biomarkers...',
+  'Running deterministic NEWS2 & red-flag safety checks...',
+  'Drafting an evidence-based preliminary assessment for your doctor...',
+];
 
 const COMPLAINT_SUGGESTIONS = [
   'Persistent fever & productive cough',
@@ -133,8 +163,14 @@ export function PatientDashboard({ token }: { token: string }) {
   const [submittingFollowUpId, setSubmittingFollowUpId] = useState<number | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [uploading, setUploading] = useState(false);
+  const [labProgressPct, setLabProgressPct] = useState(0);
+  const [assessmentProgressPct, setAssessmentProgressPct] = useState(0);
+  const [showLabNudge, setShowLabNudge] = useState(false);
+  const [skippedLabNudge, setSkippedLabNudge] = useState(false);
+  const [highlightLabCard, setHighlightLabCard] = useState(false);
   const [message, setMessage] = useState('');
   const [error, setError] = useState('');
+  const labUploadRef = useRef<HTMLDivElement>(null);
 
   const loadAll = async () => {
     const [e, l, t] = await Promise.all([
@@ -199,12 +235,15 @@ export function PatientDashboard({ token }: { token: string }) {
     setDurationDays(s.days);
   };
 
-  const submitIntake = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const executeSubmitIntake = async () => {
     if (!complaint.trim()) return;
     setSubmitting(true);
+    setAssessmentProgressPct(14);
     setMessage('');
     setError('');
+    const timer = setInterval(() => {
+      setAssessmentProgressPct((prev) => (prev < 88 ? Math.min(88, prev + 11) : prev));
+    }, 650);
     try {
       const autoDetail = [
         symptomTags.length > 0 ? `Symptoms: ${symptomTags.join(', ')}.` : '',
@@ -228,15 +267,31 @@ export function PatientDashboard({ token }: { token: string }) {
         allergies,
         existingConditions,
       });
+      setAssessmentProgressPct(100);
       setExtraNotes('');
-      setMessage('Assessment ready.');
+      setMessage('Assessment & biomarker correlation complete.');
       await loadAll();
-      setTab('assessments');
+      setTimeout(() => {
+        setSubmitting(false);
+        setTab('assessments');
+      }, 350);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to submit intake');
-    } finally {
       setSubmitting(false);
+    } finally {
+      clearInterval(timer);
     }
+  };
+
+  const submitIntake = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!complaint.trim()) return;
+    // If user hasn't uploaded any lab report yet and hasn't skipped, nudge once (non-compulsory)
+    if (labs.length === 0 && !skippedLabNudge) {
+      setShowLabNudge(true);
+      return;
+    }
+    await executeSubmitIntake();
   };
 
   const handleAnswerFollowUp = async (encounterId: number) => {
@@ -255,20 +310,34 @@ export function PatientDashboard({ token }: { token: string }) {
     }
   };
 
-  const pollUntilComplete = (attemptsLeft = 8) => {
-    if (attemptsLeft <= 0) return;
-    setTimeout(async () => {
+  const waitForLabCompletion = async () => {
+    for (let attempt = 0; attempt < 45; attempt++) {
+      await new Promise((r) => setTimeout(r, 750));
       const latest = await loadAll();
-      if (latest.some((d) => d.status === 'PROCESSING' || d.status === 'UPLOADED')) {
-        pollUntilComplete(attemptsLeft - 1);
+      const pending = latest.filter((d) => d.status === 'PROCESSING' || d.status === 'UPLOADED');
+      if (pending.length === 0) {
+        setLabProgressPct(100);
+        const failed = latest.filter((d) => d.status === 'FAILED');
+        if (failed.length > 0 && failed[0].errorMessage) {
+          setError(`${failed[0].fileName}: ${failed[0].errorMessage}`);
+        } else {
+          setMessage('Lab reports parsed! Biomarkers & reference ranges are ready.');
+        }
+        return;
       }
-    }, 1000);
+      const avgPct = Math.round(
+        pending.reduce((sum, d) => sum + (d.progressPct ?? 25), 0) / pending.length
+      );
+      setLabProgressPct((prev) => Math.max(prev, Math.min(94, avgPct)));
+    }
+    setLabProgressPct(100);
   };
 
   const handleMultiFileUpload = async (fileList: FileList | null) => {
     if (!fileList || fileList.length === 0) return;
     const files = Array.from(fileList);
     setUploading(true);
+    setLabProgressPct(12);
     setMessage('');
     setError('');
     try {
@@ -277,13 +346,13 @@ export function PatientDashboard({ token }: { token: string }) {
       } else {
         await api.uploadLabsBatch(token, files);
       }
-      setMessage(`Uploaded ${files.length} report(s). Aggregating biomarkers...`);
+      setLabProgressPct(25);
       await loadAll();
-      pollUntilComplete();
+      await waitForLabCompletion();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Upload failed');
     } finally {
-      setUploading(false);
+      setTimeout(() => setUploading(false), 300);
     }
   };
 
@@ -303,20 +372,105 @@ export function PatientDashboard({ token }: { token: string }) {
       { type: 'text/plain' }
     );
     setUploading(true);
+    setLabProgressPct(15);
+    setMessage('');
+    setError('');
     try {
       await api.uploadLabsBatch(token, [f1, f2]);
-      setMessage('Uploaded 2 sample reports — aggregated into unified panel.');
+      setLabProgressPct(30);
       await loadAll();
-      pollUntilComplete();
+      await waitForLabCompletion();
     } finally {
-      setUploading(false);
+      setTimeout(() => setUploading(false), 300);
     }
   };
+
+  const allParsedBiomarkers: BiomarkerResult[] = (() => {
+    const map = new Map<string, BiomarkerResult>();
+    for (const doc of labs) {
+      for (const b of doc.biomarkers || []) {
+        if (!map.has(b.name.toLowerCase())) {
+          map.set(b.name.toLowerCase(), b);
+        }
+      }
+    }
+    return Array.from(map.values());
+  })();
 
   const latestEncounter = encounters[0];
 
   return (
     <div className="space-y-5">
+      {/* Blocking Percentage-Based Waiting Modals */}
+      <ProcessingModal
+        open={uploading}
+        title="Parsing Lab Reports"
+        progressPct={labProgressPct}
+        steps={LAB_PARSE_STEPS}
+        flavorTexts={LAB_FLAVOR_TEXTS}
+      />
+      <ProcessingModal
+        open={submitting}
+        title="Generating Clinical Assessment"
+        progressPct={assessmentProgressPct}
+        steps={ASSESSMENT_STEPS}
+        flavorTexts={ASSESSMENT_FLAVOR_TEXTS}
+      />
+
+      {/* Optional Lab Report Redirect Nudge (First Click Without Labs) */}
+      {showLabNudge && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 backdrop-blur-xs p-4">
+          <div className="bg-white border border-slate-200 rounded-3xl shadow-2xl max-w-md w-full p-6 space-y-4">
+            <div className="flex items-start justify-between gap-3">
+              <div className="flex items-center gap-2.5">
+                <div className="w-9 h-9 rounded-2xl bg-teal-50 border border-teal-200 flex items-center justify-center text-teal-700">
+                  <FlaskConical className="w-4 h-4" />
+                </div>
+                <div>
+                  <h3 className="text-sm font-bold text-slate-900">Have a Lab Report Handy?</h3>
+                  <p className="text-[11px] text-slate-500">Optional — but makes diagnosis much sharper</p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowLabNudge(false)}
+                className="p-1.5 rounded-xl text-slate-400 hover:bg-slate-100 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <p className="text-xs text-slate-600 leading-relaxed">
+              Uploading a PDF or photo of your recent lab tests helps our engine correlate biomarkers (e.g., Creatinine, HbA1c, TSH, HLA-B27, ANA) and avoid kidney/liver medication conflicts. You can also skip and continue without one.
+            </p>
+            <div className="flex flex-wrap gap-2 justify-end pt-1">
+              <button
+                type="button"
+                onClick={() => {
+                  setShowLabNudge(false);
+                  setSkippedLabNudge(true);
+                  executeSubmitIntake();
+                }}
+                className="px-4 py-2 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-700 cursor-pointer"
+              >
+                Skip &amp; Continue Without Report
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setShowLabNudge(false);
+                  setHighlightLabCard(true);
+                  labUploadRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+                  setTimeout(() => setHighlightLabCard(false), 3000);
+                }}
+                className="px-4 py-2 rounded-xl bg-teal-600 hover:bg-teal-700 text-white text-xs font-semibold cursor-pointer inline-flex items-center gap-1.5"
+              >
+                <Upload className="w-3.5 h-3.5" /> Add Lab Report
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* Clean Top Workspace Switcher */}
       <div className="flex flex-wrap items-center justify-between gap-3 bg-white border border-slate-200/80 rounded-2xl p-2 shadow-2xs">
         <div className="flex flex-wrap gap-1.5">
@@ -339,8 +493,9 @@ export function PatientDashboard({ token }: { token: string }) {
               <button
                 key={item.id}
                 type="button"
+                disabled={uploading || submitting}
                 onClick={() => setTab(item.id)}
-                className={`inline-flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-semibold transition cursor-pointer ${
+                className={`inline-flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-semibold transition cursor-pointer disabled:opacity-50 ${
                   active
                     ? 'bg-slate-900 text-white shadow-xs'
                     : 'text-slate-600 hover:bg-slate-100'
@@ -354,9 +509,9 @@ export function PatientDashboard({ token }: { token: string }) {
         </div>
 
         <div className="flex items-center gap-2 px-2 text-[11px] text-slate-500">
-          {trends.length > 0 && (
+          {allParsedBiomarkers.length > 0 && (
             <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-teal-50 text-teal-700 font-semibold">
-              <Layers className="w-3 h-3" /> {trends.length} Aggregated Biomarkers
+              <Layers className="w-3 h-3" /> {allParsedBiomarkers.length} Parsed Biomarkers
             </span>
           )}
         </div>
@@ -374,9 +529,76 @@ export function PatientDashboard({ token }: { token: string }) {
         </div>
       )}
 
-      {/* TAB 1: NEW CHECK-IN (Clear Input Left | Output/Next-Step Preview Right) */}
+      {/* TAB 1: NEW CHECK-IN (Prominent Top Lab Upload + Input Left | Output Preview Right) */}
       {tab === 'checkin' && (
-        <div className="grid lg:grid-cols-12 gap-6 items-start">
+        <div className="space-y-5">
+          {/* TOP-PLACED LAB UPLOAD BANNER */}
+          <div
+            ref={labUploadRef}
+            className={`bg-white rounded-3xl p-4 sm:p-5 border transition shadow-xs space-y-3 ${
+              highlightLabCard
+                ? 'border-teal-500 ring-4 ring-teal-500/20'
+                : 'border-slate-200/80'
+            }`}
+          >
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="space-y-0.5">
+                <div className="flex items-center gap-2">
+                  <span className="px-2 py-0.5 rounded-md bg-slate-900 text-white text-[10px] font-bold uppercase tracking-wider">
+                    Step 1 · Optional
+                  </span>
+                  <h2 className="font-bold text-slate-900 text-sm flex items-center gap-1.5">
+                    <Upload className="w-4 h-4 text-teal-600" />
+                    Upload Lab Reports (Photos, PDFs, or TXT)
+                  </h2>
+                </div>
+                <p className="text-[11px] text-slate-500">
+                  Supports lab photos (JPG/PNG), PDFs &amp; text — prioritizes your lab&apos;s own reference ranges first, then standard limits.
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <input
+                  type="file"
+                  multiple
+                  accept=".pdf,.txt,.jpg,.jpeg,.png,.webp,image/*"
+                  onChange={(e) => handleMultiFileUpload(e.target.files)}
+                  disabled={uploading || submitting}
+                  className="text-xs text-slate-500 file:mr-2.5 file:py-2 file:px-3.5 file:rounded-xl file:border-0 file:text-xs file:font-semibold file:bg-teal-600 file:text-white hover:file:bg-teal-700 cursor-pointer"
+                />
+                <button
+                  type="button"
+                  onClick={uploadSamplePair}
+                  disabled={uploading || submitting}
+                  className="px-3 py-2 rounded-xl border border-slate-200 bg-slate-50 hover:bg-teal-50 text-[11px] font-semibold text-slate-700 cursor-pointer"
+                >
+                  + 2 Sample Panels
+                </button>
+              </div>
+            </div>
+
+            {allParsedBiomarkers.length > 0 && (
+              <div className="pt-2 border-t border-slate-100 flex flex-wrap items-center gap-1.5">
+                <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400 mr-1">
+                  Active Biomarkers:
+                </span>
+                {allParsedBiomarkers.slice(0, 10).map((b, idx) => (
+                  <div
+                    key={idx}
+                    className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-lg bg-slate-50 border border-slate-200/80 text-[11px]"
+                  >
+                    <span className="font-semibold text-slate-800">{b.name}</span>
+                    <span className="text-slate-600">
+                      {b.displayValue || b.value}
+                      {b.unit && b.unit !== 'Qualitative' ? ` ${b.unit}` : ''}
+                    </span>
+                    <BiomarkerBadge status={b.status} />
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+
+          <div className="grid lg:grid-cols-12 gap-6 items-start">
           {/* INPUT PANEL */}
           <form
             onSubmit={submitIntake}
@@ -673,7 +895,7 @@ export function PatientDashboard({ token }: { token: string }) {
             </button>
           </form>
 
-          {/* RIGHT SIDE: CLEAR OUTPUT ZONE PREVIEW + QUICK MULTI-LAB DROP */}
+          {/* RIGHT SIDE: CLEAR OUTPUT ZONE PREVIEW WITH BIOMARKERS */}
           <div className="lg:col-span-5 space-y-5">
             <div className="bg-slate-900 text-white rounded-3xl p-5 sm:p-6 space-y-4 shadow-sm">
               <div className="flex items-center justify-between">
@@ -684,11 +906,11 @@ export function PatientDashboard({ token }: { token: string }) {
               </div>
 
               {!latestEncounter ? (
-                <div className="py-6 text-xs text-slate-400 space-y-2">
+                <div className="py-5 text-xs text-slate-400 space-y-2">
                   <p className="text-slate-200 font-semibold text-sm">Your AI assessment appears here</p>
                   <p>1. Preliminary causes with confidence %</p>
-                  <p>2. Allergy-safe medicine draft</p>
-                  <p>3. 24h licensed doctor verification</p>
+                  <p>2. Allergy &amp; renal-safe medicine draft</p>
+                  <p>3. Correlated lab biomarkers &amp; 24h doctor review</p>
                 </div>
               ) : (
                 <div className="space-y-3">
@@ -706,6 +928,30 @@ export function PatientDashboard({ token }: { token: string }) {
                       </p>
                     </div>
                   )}
+
+                  {allParsedBiomarkers.length > 0 && (
+                    <div className="p-3 rounded-2xl bg-slate-800/60 border border-slate-700/80 space-y-2">
+                      <div className="text-[10px] font-bold uppercase tracking-wider text-teal-300">
+                        Correlated Lab Biomarkers ({allParsedBiomarkers.length})
+                      </div>
+                      <div className="flex flex-wrap gap-1.5">
+                        {allParsedBiomarkers.slice(0, 6).map((b, i) => (
+                          <span
+                            key={i}
+                            className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-slate-900/90 border border-slate-700 text-[11px]"
+                          >
+                            <span className="font-semibold text-white">{b.name}:</span>
+                            <span className="text-slate-300">
+                              {b.displayValue || b.value}
+                              {b.unit && b.unit !== 'Qualitative' ? ` ${b.unit}` : ''}
+                            </span>
+                            <BiomarkerBadge status={b.status} />
+                          </span>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+
                   <button
                     type="button"
                     onClick={() => setTab('assessments')}
@@ -716,35 +962,7 @@ export function PatientDashboard({ token }: { token: string }) {
                 </div>
               )}
             </div>
-
-            {/* Quick Multi-Report Upload Card */}
-            <div className="bg-white border border-slate-200/80 rounded-3xl p-5 space-y-3 shadow-xs">
-              <div className="flex items-center justify-between">
-                <div className="flex items-center gap-2 font-bold text-slate-900 text-sm">
-                  <Upload className="w-4 h-4 text-teal-600" />
-                  Upload Lab Reports (Multi-File)
-                </div>
-                <button
-                  type="button"
-                  onClick={uploadSamplePair}
-                  disabled={uploading}
-                  className="text-[11px] font-semibold text-teal-700 hover:underline cursor-pointer"
-                >
-                  + 2 Sample Panels
-                </button>
-              </div>
-              <input
-                type="file"
-                multiple
-                accept=".pdf,.txt"
-                onChange={(e) => handleMultiFileUpload(e.target.files)}
-                disabled={uploading}
-                className="block w-full text-xs text-slate-500 file:mr-3 file:py-2 file:px-3 file:rounded-xl file:border-0 file:text-xs file:font-semibold file:bg-slate-900 file:text-white hover:file:bg-slate-800 cursor-pointer"
-              />
-              <p className="text-[11px] text-slate-500">
-                Select 1 or more PDF/TXT reports — biomarkers are automatically aggregated into one unified panel.
-              </p>
-            </div>
+          </div>
           </div>
         </div>
       )}
@@ -906,6 +1124,33 @@ export function PatientDashboard({ token }: { token: string }) {
                     )}
                   </div>
 
+                  {allParsedBiomarkers.length > 0 && (
+                    <div className="p-3.5 rounded-2xl bg-slate-50 border border-slate-200/80 space-y-2">
+                      <div className="text-[11px] font-bold uppercase tracking-wider text-slate-500 flex items-center gap-1.5">
+                        <FlaskConical className="w-3.5 h-3.5 text-teal-600" />
+                        Lab Biomarkers Factored Into Assessment ({allParsedBiomarkers.length})
+                      </div>
+                      <div className="flex flex-wrap gap-1.5">
+                        {allParsedBiomarkers.map((b, i) => (
+                          <div
+                            key={i}
+                            className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl bg-white border border-slate-200/80 text-[11px]"
+                          >
+                            <span className="font-semibold text-slate-900">{b.name}</span>
+                            <span className="text-slate-600">
+                              {b.displayValue || b.value}
+                              {b.unit && b.unit !== 'Qualitative' ? ` ${b.unit}` : ''}
+                            </span>
+                            <span className="text-[10px] text-slate-400">
+                              ({b.rangeSource === 'REPORT' ? 'Lab Ref' : 'Std Ref'}: {b.referenceRange})
+                            </span>
+                            <BiomarkerBadge status={b.status} />
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+
                   {enc.doctorNotes && (
                     <div className="text-xs text-slate-700 bg-slate-50 border border-slate-200 rounded-xl p-3">
                       <strong>Doctor's Note:</strong> {enc.doctorNotes}
@@ -926,7 +1171,7 @@ export function PatientDashboard({ token }: { token: string }) {
             <div>
               <h2 className="font-bold text-slate-900 text-sm flex items-center gap-2">
                 <Upload className="w-4 h-4 text-teal-600" />
-                Upload Single or Multiple Lab Reports
+                Upload Single or Multiple Lab Reports (Photos, PDFs, or TXT)
               </h2>
               <p className="text-[11px] text-slate-500">
                 All uploaded reports are merged into your Unified Biomarker Panel below.
@@ -936,15 +1181,15 @@ export function PatientDashboard({ token }: { token: string }) {
               <input
                 type="file"
                 multiple
-                accept=".pdf,.txt"
+                accept=".pdf,.txt,.jpg,.jpeg,.png,.webp,image/*"
                 onChange={(e) => handleMultiFileUpload(e.target.files)}
-                disabled={uploading}
+                disabled={uploading || submitting}
                 className="text-xs text-slate-500 file:mr-3 file:py-2 file:px-3 file:rounded-xl file:border-0 file:text-xs file:font-semibold file:bg-slate-900 file:text-white cursor-pointer"
               />
               <button
                 type="button"
                 onClick={uploadSamplePair}
-                disabled={uploading}
+                disabled={uploading || submitting}
                 className="px-3 py-2 rounded-xl border border-slate-200 bg-slate-50 hover:bg-teal-50 text-xs font-semibold text-slate-700 cursor-pointer"
               >
                 + 2 Sample Panels
@@ -953,40 +1198,38 @@ export function PatientDashboard({ token }: { token: string }) {
           </div>
 
           {/* Unified Aggregated Biomarker Table */}
-          {trends.length > 0 && (
+          {allParsedBiomarkers.length > 0 && (
             <div className="bg-white border border-slate-200/80 rounded-3xl p-5 shadow-xs space-y-3">
               <div className="flex items-center justify-between">
                 <h3 className="text-sm font-bold text-slate-900 flex items-center gap-2">
                   <Activity className="w-4 h-4 text-teal-600" />
-                  Unified Aggregated Biomarker Panel ({trends.length} Markers)
+                  Unified Aggregated Biomarker Panel ({allParsedBiomarkers.length} Markers)
                 </h3>
                 <span className="text-[11px] text-slate-500">
                   Merged across {labs.length} uploaded report(s)
                 </span>
               </div>
               <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
-                {trends.map((t) => {
-                  const latestSource = t.points[t.points.length - 1]?.fileName;
-                  return (
-                    <div
-                      key={t.name}
-                      className="p-3 rounded-2xl border border-slate-200/80 bg-slate-50/50 flex items-center justify-between gap-2"
-                    >
-                      <div className="min-w-0">
-                        <div className="font-bold text-xs text-slate-900 truncate">{t.name}</div>
-                        <div className="text-[10px] text-slate-400 truncate">
-                          {latestSource} · Ref {t.referenceRange}
-                        </div>
-                      </div>
-                      <div className="text-right shrink-0 space-y-1">
-                        <div className="text-xs font-bold text-slate-900">
-                          {t.latestValue} {t.unit}
-                        </div>
-                        <BiomarkerBadge status={t.latestStatus} />
+                {allParsedBiomarkers.map((b, idx) => (
+                  <div
+                    key={idx}
+                    className="p-3 rounded-2xl border border-slate-200/80 bg-slate-50/50 flex items-center justify-between gap-2"
+                  >
+                    <div className="min-w-0">
+                      <div className="font-bold text-xs text-slate-900 truncate">{b.name}</div>
+                      <div className="text-[10px] text-slate-400 truncate">
+                        {b.rangeSource === 'REPORT' ? 'Lab Ref' : 'Std Ref'}: {b.referenceRange}
                       </div>
                     </div>
-                  );
-                })}
+                    <div className="text-right shrink-0 space-y-1">
+                      <div className="text-xs font-bold text-slate-900">
+                        {b.displayValue || b.value}
+                        {b.unit && b.unit !== 'Qualitative' ? ` ${b.unit}` : ''}
+                      </div>
+                      <BiomarkerBadge status={b.status} />
+                    </div>
+                  </div>
+                ))}
               </div>
             </div>
           )}
@@ -1005,13 +1248,42 @@ export function PatientDashboard({ token }: { token: string }) {
                   >
                     <div className="flex items-center justify-between gap-2 text-xs">
                       <span className="font-bold text-slate-900 truncate">{doc.fileName}</span>
-                      <span className="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-white border border-slate-200 text-slate-600">
+                      <span
+                        className={`text-[10px] font-semibold px-2 py-0.5 rounded-full border ${
+                          doc.status === 'COMPLETED'
+                            ? 'bg-emerald-50 border-emerald-200 text-emerald-700'
+                            : doc.status === 'FAILED'
+                            ? 'bg-rose-50 border-rose-200 text-rose-700'
+                            : 'bg-amber-50 border-amber-200 text-amber-700'
+                        }`}
+                      >
                         {doc.status}
+                        {doc.status === 'PROCESSING' && doc.progressPct != null
+                          ? ` ${doc.progressPct}%`
+                          : ''}
                       </span>
                     </div>
-                    <div className="text-[11px] text-slate-500">
-                      {doc.biomarkers.length} biomarkers · {doc.abnormalCount} abnormal
-                    </div>
+                    {doc.errorMessage ? (
+                      <div className="text-[11px] text-rose-600 font-medium">{doc.errorMessage}</div>
+                    ) : (
+                      <div className="text-[11px] text-slate-500">
+                        {doc.biomarkers.length} biomarkers · {doc.abnormalCount} abnormal
+                      </div>
+                    )}
+                    {doc.biomarkers.length > 0 && (
+                      <div className="flex flex-wrap gap-1 pt-1">
+                        {doc.biomarkers.map((b, i) => (
+                          <span
+                            key={i}
+                            className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-white border border-slate-200/80 text-[10px]"
+                          >
+                            <span className="font-semibold text-slate-800">{b.name}:</span>
+                            <span>{b.displayValue || b.value}</span>
+                            <BiomarkerBadge status={b.status} />
+                          </span>
+                        ))}
+                      </div>
+                    )}
                   </div>
                 ))}
               </div>

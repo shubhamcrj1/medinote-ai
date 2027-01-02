@@ -47,6 +47,26 @@ public interface AiProvider {
         return new ClinicalAssessmentResult(65, List.of(), List.of(), List.of());
     }
 
+    record ExtractedLabItem(
+            String name,
+            Double numericValue,
+            String displayValue,
+            String unit,
+            String reportReferenceRange,
+            boolean qualitative,
+            boolean abnormal
+    ) {}
+
+    record ExtractedLabReport(
+            String extractedText,
+            List<ExtractedLabItem> items
+    ) {}
+
+    default ExtractedLabReport extractLabReportFromDocument(
+            byte[] bytes, String fileName, String contentType, String extractedText) {
+        return new ExtractedLabReport(extractedText != null ? extractedText : "", List.of());
+    }
+
     String summarizeLabReport(String rawText, List<BiomarkerResult> biomarkers);
 
     String answerClinicalQuery(String question, List<String> contextSnippets);

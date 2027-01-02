@@ -97,13 +97,15 @@ public class GeminiAiProvider implements AiProvider {
             java.util.Map<String, String> followUpAnswers
     ) {
         String prompt = """
-                You are a clinical decision-support copilot. Return ONLY valid JSON with keys:
+                You are an evidence-based clinical decision-support copilot. Return ONLY valid JSON with keys:
                 confidenceScore (integer 0-100),
                 possibleCauses (array of {condition, confidencePct, reasoning}),
                 followUpQuestions (array of 2-3 {id, question, options (3-4 clickable choices)} ONLY IF confidenceScore < 75 and followUpAnswers is empty, else []),
                 recommendedMeds (array of {drugName, drugClass, dosage, frequency, duration, indication, allergyConflictNote}).
-                CRITICAL SAFETY: The patient has Allergies/Intolerances: %s and Existing Conditions: %s.
-                NEVER recommend any medication that conflicts with their allergies or conditions; choose safe alternatives and note why.
+                CRITICAL CLINICAL SAFETY RULES:
+                1. Patient Allergies/Intolerances: %s | Existing Conditions: %s.
+                2. NEVER recommend any medication that conflicts with allergies, conditions, or abnormal lab biomarkers (e.g. avoid NSAIDs/Metformin if Creatinine is elevated or eGFR < 45; avoid hepatotoxic doses if ALT/AST are elevated).
+                3. Explicitly correlate BOTH symptoms AND uploaded lab biomarkers (numeric AND qualitative like HLA-B27, ANA, ASO Titre, Creatinine, HbA1c, TSH, CRP) in your reasoning and medication choices.
                 Chief complaint: %s
                 Symptoms detail: %s
                 Selected symptom chips: %s
@@ -183,10 +185,57 @@ public class GeminiAiProvider implements AiProvider {
     }
 
     @Override
+    public ExtractedLabReport extractLabReportFromDocument(
+            byte[] bytes, String fileName, String contentType, String extractedText) {
+        if (!isAvailable() || bytes == null || bytes.length == 0) {
+            return new ExtractedLabReport(extractedText != null ? extractedText : "", List.of());
+        }
+        try {
+            String mime = resolveMimeType(fileName, contentType);
+            boolean useMultimodal = mime.startsWith("image/")
+                    || (mime.equals("application/pdf") && (extractedText == null || extractedText.trim().length() < 40));
+
+            String prompt = """
+                    Extract ALL lab tests and biomarkers from this medical lab report.
+                    Return ONLY valid JSON with keys:
+                    extractedText (clean readable transcription of all test names, results, units, and reference intervals),
+                    items (array of {name, numericValue (number or null if qualitative like NEGATIVE/POSITIVE), displayValue (exact result string e.g. "0.97" or "NEGATIVE"), unit, reportReferenceRange (exact reference interval printed on the report e.g. "0.7 - 1.2" or "Upto 200" or "NEGATIVE", or "" if absent), qualitative (boolean), abnormal (boolean)}).
+                    """;
+
+            String raw;
+            if (useMultimodal) {
+                String b64 = java.util.Base64.getEncoder().encodeToString(bytes);
+                raw = callGeminiMultimodal(prompt, b64, mime);
+            } else {
+                raw = callGemini(prompt + "\n\nReport text:\n" + extractedText.substring(0, Math.min(extractedText.length(), 6000)), true);
+            }
+            String cleaned = raw.replaceAll("(?s)^```json\\s*|```$", "").trim();
+            JsonNode node = objectMapper.readTree(cleaned);
+            String textOut = node.path("extractedText").asText(extractedText != null ? extractedText : "");
+            List<ExtractedLabItem> items = new ArrayList<>();
+            for (JsonNode it : node.path("items")) {
+                String name = it.path("name").asText("").trim();
+                if (name.isEmpty()) continue;
+                Double numVal = it.path("numericValue").isNumber() ? it.path("numericValue").asDouble() : null;
+                String disp = it.path("displayValue").asText(numVal != null ? String.valueOf(numVal) : "");
+                String unit = it.path("unit").asText("");
+                String ref = it.path("reportReferenceRange").asText("");
+                boolean qual = it.path("qualitative").asBoolean(numVal == null);
+                boolean abnormal = it.path("abnormal").asBoolean(false);
+                items.add(new ExtractedLabItem(name, numVal, disp, unit, ref, qual, abnormal));
+            }
+            return new ExtractedLabReport(textOut, items);
+        } catch (Exception e) {
+            return new ExtractedLabReport(extractedText != null ? extractedText : "", List.of());
+        }
+    }
+
+    @Override
     public String summarizeLabReport(String rawText, List<BiomarkerResult> biomarkers) {
         try {
+            String excerpt = rawText != null ? rawText.substring(0, Math.min(rawText.length(), 1500)) : "";
             String prompt = "Summarize these clinical lab findings concisely in 3 sentences for a physician. Biomarkers: "
-                    + biomarkers + "\nExcerpt: " + rawText.substring(0, Math.min(rawText.length(), 1500));
+                    + biomarkers + "\nExcerpt: " + excerpt;
             return callGemini(prompt, false);
         } catch (Exception e) {
             return fallback.summarizeLabReport(rawText, biomarkers);
@@ -208,6 +257,39 @@ public class GeminiAiProvider implements AiProvider {
     @Override
     public double[] embed(String text) {
         return fallback.embed(text);
+    }
+
+    private String resolveMimeType(String fileName, String contentType) {
+        String ct = contentType != null ? contentType.toLowerCase() : "";
+        String fn = fileName != null ? fileName.toLowerCase() : "";
+        if (ct.contains("png") || fn.endsWith(".png")) return "image/png";
+        if (ct.contains("webp") || fn.endsWith(".webp")) return "image/webp";
+        if (ct.startsWith("image/") || fn.endsWith(".jpg") || fn.endsWith(".jpeg")) return "image/jpeg";
+        if (ct.contains("pdf") || fn.endsWith(".pdf")) return "application/pdf";
+        return "text/plain";
+    }
+
+    private String callGeminiMultimodal(String prompt, String base64Data, String mimeType) throws Exception {
+        Map<String, Object> body = Map.of(
+                "contents", List.of(Map.of("parts", List.of(
+                        Map.of("text", prompt),
+                        Map.of("inlineData", Map.of("mimeType", mimeType, "data", base64Data))
+                ))),
+                "generationConfig", Map.of("responseMimeType", "application/json")
+        );
+        String response = restClient.post()
+                .uri("/models/{model}:generateContent", model)
+                .header("x-goog-api-key", apiKey)
+                .contentType(MediaType.APPLICATION_JSON)
+                .body(body)
+                .retrieve()
+                .body(String.class);
+        JsonNode root = objectMapper.readTree(response);
+        String text = root.path("candidates").path(0).path("content").path("parts").path(0).path("text").asText("");
+        if (text.isBlank()) {
+            throw new IllegalStateException("Empty text returned from Gemini Vision generateContent");
+        }
+        return text;
     }
 
     private String callGemini(String prompt, boolean jsonMode) throws Exception {

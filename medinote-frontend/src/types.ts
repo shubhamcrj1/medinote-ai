@@ -89,8 +89,10 @@ export interface Encounter {
 export interface BiomarkerResult {
   name: string;
   value: number;
+  displayValue?: string;
   unit: string;
   referenceRange: string;
+  rangeSource?: 'REPORT' | 'STANDARD' | string;
   status: 'NORMAL' | 'HIGH' | 'LOW' | 'CRITICAL';
 }
 
@@ -121,6 +123,8 @@ export interface LabDocument {
   fileName: string;
   contentType: string;
   status: DocumentStatus;
+  processingStage?: string;
+  progressPct?: number;
   biomarkers: BiomarkerResult[];
   abnormalCount: number;
   criticalFlag: boolean;

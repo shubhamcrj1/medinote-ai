@@ -1,6 +1,7 @@
 package com.medinote.service;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.medinote.ai.AiProvider;
 import com.medinote.ai.AiProviderRouter;
 import com.medinote.domain.DocumentStatus;
 import com.medinote.domain.LabDocument;
@@ -13,10 +14,17 @@ import org.springframework.scheduling.annotation.Async;
 import org.springframework.stereotype.Service;
 
 import java.time.Instant;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
 
 @Service
 public class LabProcessingWorker {
+
+    public record LabProgress(String stage, int progressPct) {}
 
     private final LabDocumentRepository labDocumentRepository;
     private final PdfAndTextDocumentParser parser;
@@ -24,6 +32,7 @@ public class LabProcessingWorker {
     private final AiProviderRouter aiProviderRouter;
     private final HybridRagService hybridRagService;
     private final ObjectMapper objectMapper;
+    private final ConcurrentHashMap<Long, LabProgress> progressMap = new ConcurrentHashMap<>();
 
     public LabProcessingWorker(
             LabDocumentRepository labDocumentRepository,
@@ -41,20 +50,86 @@ public class LabProcessingWorker {
         this.objectMapper = objectMapper;
     }
 
+    public LabProgress getProgress(Long docId, DocumentStatus status) {
+        if (status == DocumentStatus.COMPLETED) return new LabProgress("COMPLETED", 100);
+        if (status == DocumentStatus.FAILED) return new LabProgress("FAILED", 100);
+        return progressMap.getOrDefault(docId, new LabProgress("QUEUED", 10));
+    }
+
     @Async("ingestionExecutor")
     public void processDocumentAsync(Long docId, Long patientId, byte[] bytes, String fileName, String contentType) {
         LabDocument doc = labDocumentRepository.findById(docId).orElse(null);
         if (doc == null) return;
 
         try {
-            String text = parser.extractText(bytes, fileName, contentType);
-            List<BiomarkerResult> biomarkers = biomarkerExtractor.extract(text);
+            progressMap.put(docId, new LabProgress("READING_DOCUMENT", 20));
+            String rawText = parser.extractText(bytes, fileName, contentType);
+
+            progressMap.put(docId, new LabProgress("EXTRACTING_BIOMARKERS", 50));
+            AiProvider provider = aiProviderRouter.resolve();
+            AiProvider.ExtractedLabReport visionResult = provider.extractLabReportFromDocument(
+                    bytes, fileName, contentType, rawText);
+
+            String effectiveText = (visionResult.extractedText() != null && !visionResult.extractedText().isBlank())
+                    ? visionResult.extractedText()
+                    : rawText;
+
+            Map<String, BiomarkerResult> merged = new LinkedHashMap<>();
+
+            // 1. Prioritize structured Vision/LLM extraction (handles images, scanned PDFs, qualitative tests, and report ranges)
+            if (visionResult.items() != null) {
+                for (var item : visionResult.items()) {
+                    BiomarkerResult classified;
+                    if (item.qualitative() || item.numericValue() == null) {
+                        String disp = (item.displayValue() != null && !item.displayValue().isBlank())
+                                ? item.displayValue().trim().toUpperCase(Locale.ROOT)
+                                : "RECORDED";
+                        String ref = (item.reportReferenceRange() != null && !item.reportReferenceRange().isBlank())
+                                ? item.reportReferenceRange().trim()
+                                : "NEGATIVE";
+                        boolean isNormal = !item.abnormal()
+                                && (disp.contains("NEGATIVE") || disp.contains("ABSENT")
+                                || disp.contains("NON") || disp.contains("NOT DETECTED"));
+                        classified = new BiomarkerResult(
+                                item.name(),
+                                0.0,
+                                disp,
+                                item.unit() != null && !item.unit().isBlank() ? item.unit() : "Qualitative",
+                                ref,
+                                "REPORT",
+                                isNormal ? "NORMAL" : "HIGH"
+                        );
+                    } else {
+                        classified = biomarkerExtractor.classifyFromStructured(
+                                item.name(),
+                                item.numericValue(),
+                                item.displayValue(),
+                                item.unit(),
+                                item.reportReferenceRange()
+                        );
+                    }
+                    merged.put(classified.name().toLowerCase(Locale.ROOT), classified);
+                }
+            }
+
+            // 2. Deterministic regex pass on effectiveText to catch any remaining markers with report-range-first logic
+            for (BiomarkerResult regexMatch : biomarkerExtractor.extract(effectiveText)) {
+                merged.putIfAbsent(regexMatch.name().toLowerCase(Locale.ROOT), regexMatch);
+            }
+
+            if (parser.isImage(fileName, contentType) && merged.isEmpty() && (effectiveText == null || effectiveText.isBlank())) {
+                throw new IllegalStateException(
+                        "Image OCR/Vision requires an active GEMINI_API_KEY, or upload a text-selectable PDF/TXT report.");
+            }
+
+            List<BiomarkerResult> biomarkers = new ArrayList<>(merged.values());
             int abnormal = (int) biomarkers.stream().filter(b -> !"NORMAL".equals(b.status())).count();
             boolean critical = biomarkers.stream().anyMatch(b -> "CRITICAL".equals(b.status()));
 
-            String summary = aiProviderRouter.resolve().summarizeLabReport(text, biomarkers);
+            progressMap.put(docId, new LabProgress("SUMMARIZING_AND_INDEXING", 80));
+            String summary = provider.summarizeLabReport(effectiveText, biomarkers);
 
-            doc.setExtractedText(text);
+            doc.setExtractedText(effectiveText);
             doc.setBiomarkersJson(objectMapper.writeValueAsString(biomarkers));
             doc.setAbnormalCount(abnormal);
             doc.setCriticalFlag(critical);
@@ -68,12 +143,15 @@ public class LabProcessingWorker {
                     "LAB_DOCUMENT",
                     docId,
                     "Lab Report: " + fileName,
-                    text + "\nSummary: " + summary
+                    effectiveText + "\nSummary: " + summary
             );
-        } catch (Exception e) {
+            progressMap.put(docId, new LabProgress("COMPLETED", 100));
+        } catch (Throwable e) {
             doc.setStatus(DocumentStatus.FAILED);
-            doc.setErrorMessage(e.getMessage());
+            doc.setErrorMessage(e.getMessage() != null ? e.getMessage() : "Failed to parse lab report");
+            doc.setProcessedAt(Instant.now());
             labDocumentRepository.save(doc);
+            progressMap.put(docId, new LabProgress("FAILED", 100));
         }
     }
 }

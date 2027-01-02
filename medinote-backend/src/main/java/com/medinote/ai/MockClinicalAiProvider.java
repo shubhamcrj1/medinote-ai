@@ -105,10 +105,24 @@ public class MockClinicalAiProvider implements AiProvider {
         String condText = existingConditions != null ? String.join(" ", existingConditions).toLowerCase(Locale.ROOT) : "";
         boolean hasFollowUp = followUpAnswers != null && !followUpAnswers.isEmpty();
 
+        boolean hasLabs = recentLabs != null && !recentLabs.isEmpty();
+        boolean renalImpaired = hasLabs && recentLabs.stream().anyMatch(b ->
+                (b.name().toLowerCase(Locale.ROOT).contains("creatinine") && !"NORMAL".equals(b.status()) && b.value() > 1.3)
+                        || (b.name().toLowerCase(Locale.ROOT).contains("egfr") && b.value() > 0 && b.value() < 45));
+        boolean highGlucose = hasLabs && recentLabs.stream().anyMatch(b ->
+                (b.name().toLowerCase(Locale.ROOT).contains("hba1c") && b.value() >= 6.5)
+                        || (b.name().toLowerCase(Locale.ROOT).contains("glucose") && "HIGH".equals(b.status())));
+        boolean highTsh = hasLabs && recentLabs.stream().anyMatch(b ->
+                b.name().toLowerCase(Locale.ROOT).contains("tsh") && "HIGH".equals(b.status()));
+        boolean hlaB27Neg = hasLabs && recentLabs.stream().anyMatch(b ->
+                b.name().toLowerCase(Locale.ROOT).contains("hla") && "NORMAL".equals(b.status()));
+        boolean anaNeg = hasLabs && recentLabs.stream().anyMatch(b ->
+                b.name().toLowerCase(Locale.ROOT).contains("ana") && "NORMAL".equals(b.status()));
+
         int tagCount = symptomTags != null ? symptomTags.size() : 0;
-        int baseConf = (tagCount >= 3 ? 72 : 58) + (hasFollowUp ? 18 : 0);
-        if (encounter.getSpo2() != null && encounter.getSpo2() < 92) baseConf = Math.max(baseConf, 84);
-        int confidence = Math.min(93, baseConf);
+        int baseConf = (tagCount >= 3 ? 72 : 58) + (hasFollowUp ? 16 : 0) + (hasLabs ? 8 : 0);
+        if (encounter.getSpo2() != null && encounter.getSpo2() < 92) baseConf = Math.max(baseConf, 86);
+        int confidence = Math.min(95, baseConf);
 
         List<com.medinote.dto.EncounterDtos.PossibleCause> causes = new ArrayList<>();
         List<com.medinote.dto.EncounterDtos.RecommendedMedication> meds = new ArrayList<>();
@@ -120,7 +134,7 @@ public class MockClinicalAiProvider implements AiProvider {
             causes.add(new com.medinote.dto.EncounterDtos.PossibleCause(
                     "Musculoskeletal Costochondritis / GERD", Math.max(25, 100 - confidence),
                     "Non-cardiac chest wall or reflux etiology if ECG/troponin are negative.", true));
-            if (!allergyText.contains("nsaid") && !allergyText.contains("aspirin") && !condText.contains("ulcer")) {
+            if (!allergyText.contains("nsaid") && !allergyText.contains("aspirin") && !condText.contains("ulcer") && !renalImpaired) {
                 meds.add(new com.medinote.dto.EncounterDtos.RecommendedMedication(
                         "Aspirin (Chewable)", "Antiplatelet", "325 mg", "STAT (only after ER triage)", "Single dose",
                         "Suspected ACS protocol pending physician order", true, "", false));
@@ -128,6 +142,23 @@ public class MockClinicalAiProvider implements AiProvider {
             meds.add(new com.medinote.dto.EncounterDtos.RecommendedMedication(
                     "Pantoprazole", "PPI Gastroprotective", "40 mg", "Once daily before breakfast", "7 days",
                     "If reflux/GERD component suspected", true, "", false));
+        } else if (text.contains("joint") || text.contains("back") || text.contains("knee") || text.contains("arthritis") || text.contains("stiff")) {
+            String labNote = (hlaB27Neg || anaNeg)
+                    ? " Negative autoimmune screen (HLA-B27/ANA) lowers likelihood of classic spondyloarthritis/SLE."
+                    : "";
+            causes.add(new com.medinote.dto.EncounterDtos.PossibleCause(
+                    "Mechanical / Osteoarthritic Joint Strain", Math.min(86, confidence),
+                    "Localized joint or axial pain pattern." + labNote, true));
+            causes.add(new com.medinote.dto.EncounterDtos.PossibleCause(
+                    "Post-Infectious / Reactive Arthralgia", Math.max(26, confidence - 24),
+                    "Correlate with ASO Titre, CRP, and ESR to rule out inflammatory arthropathy.", true));
+            meds.add(new com.medinote.dto.EncounterDtos.RecommendedMedication(
+                    "Paracetamol (Acetaminophen)", "Analgesic", "650 mg", "Every 8 hours after food", "5 days",
+                    "First-line joint pain relief (renal & GI safe)", true,
+                    renalImpaired ? "Selected Paracetamol over NSAIDs due to elevated Creatinine/renal caution." : "", false));
+            meds.add(new com.medinote.dto.EncounterDtos.RecommendedMedication(
+                    "Diclofenac Topical Gel (1%)", "Topical NSAID", "Apply thin layer", "Twice daily to affected joint", "7 days",
+                    "Targeted local anti-inflammatory relief with minimal systemic exposure", true, "", false));
         } else if (text.contains("fever") || text.contains("cough") || text.contains("sore throat") || text.contains("chills")) {
             causes.add(new com.medinote.dto.EncounterDtos.PossibleCause(
                     "Acute Viral Upper Respiratory Infection", Math.min(86, confidence),
@@ -162,14 +193,18 @@ public class MockClinicalAiProvider implements AiProvider {
             meds.add(new com.medinote.dto.EncounterDtos.RecommendedMedication(
                     "Cetirizine", "2nd-Gen Antihistamine", "10 mg", "Once at bedtime", "5 days",
                     "Nasal congestion / post-nasal drip relief", true, "", false));
-        } else if (text.contains("thirst") || text.contains("diabetes") || text.contains("fatigue") || text.contains("polyuria")) {
+        } else if (text.contains("thirst") || text.contains("diabetes") || text.contains("fatigue") || text.contains("polyuria") || highGlucose || highTsh) {
             causes.add(new com.medinote.dto.EncounterDtos.PossibleCause(
-                    "Hyperglycemia / Suboptimal Glycemic Control", Math.min(88, confidence),
-                    "Polydipsia, polyuria, and afternoon fatigue suggest elevated blood glucose.", true));
+                    highGlucose ? "Confirmed Hyperglycemia / Suboptimal Glycemic Control" : "Hyperglycemia / Metabolic Fatigue",
+                    Math.min(90, confidence),
+                    highGlucose
+                            ? "Elevated HbA1c/Glucose in uploaded labs correlates with fatigue and thirst."
+                            : "Polydipsia, polyuria, and afternoon fatigue suggest glycemic or metabolic evaluation.", true));
             causes.add(new com.medinote.dto.EncounterDtos.PossibleCause(
-                    "Iron / Vitamin B12 Deficiency or Thyroid Dysfunction", Math.max(24, confidence - 32),
-                    "Common secondary contributors to persistent fatigue.", true));
-            if (!condText.contains("kidney") && !condText.contains("ckd")) {
+                    highTsh ? "Subclinical / Overt Hypothyroidism" : "Iron / Vitamin B12 Deficiency or Thyroid Dysfunction",
+                    highTsh ? Math.min(82, confidence - 6) : Math.max(24, confidence - 32),
+                    highTsh ? "Elevated TSH in lab report contributes directly to fatigue." : "Common secondary contributors to persistent fatigue.", true));
+            if (!condText.contains("kidney") && !condText.contains("ckd") && !renalImpaired) {
                 meds.add(new com.medinote.dto.EncounterDtos.RecommendedMedication(
                         "Metformin SR", "Biguanide", "500 mg", "Once daily with dinner", "30 days",
                         "First-line glycemic control pending HbA1c & doctor approval", true, "", false));
@@ -177,6 +212,16 @@ public class MockClinicalAiProvider implements AiProvider {
             meds.add(new com.medinote.dto.EncounterDtos.RecommendedMedication(
                     "Methylcobalamin (Vitamin B12)", "Neurotropic Supplement", "1500 mcg", "Once daily", "30 days",
                     "Fatigue & metabolic support", true, "", false));
+        } else if (text.contains("headache") || text.contains("migraine") || text.contains("dizz")) {
+            causes.add(new com.medinote.dto.EncounterDtos.PossibleCause(
+                    "Tension-Type Headache / Migraine", Math.min(84, confidence),
+                    "Primary headache syndrome; evaluate BP and hydration status.", true));
+            causes.add(new com.medinote.dto.EncounterDtos.PossibleCause(
+                    "Dehydration / Vestibular Dizziness", Math.max(28, confidence - 25),
+                    "Consider orthostatic vitals and electrolyte check if dizziness persists.", true));
+            meds.add(new com.medinote.dto.EncounterDtos.RecommendedMedication(
+                    "Paracetamol (Acetaminophen)", "Analgesic", "500 mg", "Every 6–8 hours as needed", "3 days",
+                    "Headache relief (NSAID-free)", true, "", false));
         } else if (text.contains("stomach") || text.contains("nausea") || text.contains("gastric") || text.contains("acid")) {
             causes.add(new com.medinote.dto.EncounterDtos.PossibleCause(
                     "Acute Gastritis / Acid Reflux (GERD)", Math.min(85, confidence),
