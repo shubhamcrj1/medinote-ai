@@ -196,10 +196,14 @@ public class GeminiAiProvider implements AiProvider {
                     || (mime.equals("application/pdf") && (extractedText == null || extractedText.trim().length() < 40));
 
             String prompt = """
-                    Extract ALL lab tests and biomarkers from this medical lab report.
+                    Extract ALL lab tests and biomarkers that have an ACTUAL reported result from this medical lab report.
+                    IMPORTANT:
+                    - SKIP any test row whose result is blank, empty, "-", "--", "N/A", "Pending", or "Not Reported" (for example, if T3 or T4 has no result printed, do NOT include it).
+                    - SKIP metadata/header rows such as "Method", "Sample Type", "Comments", "Page", or "Verified By".
+                    - Only mark abnormal=true if the result is genuinely outside the printed reference range or clearly marked High/Low/Positive/Abnormal.
                     Return ONLY valid JSON with keys:
                     extractedText (clean readable transcription of all test names, results, units, and reference intervals),
-                    items (array of {name, numericValue (number or null if qualitative like NEGATIVE/POSITIVE), displayValue (exact result string e.g. "0.97" or "NEGATIVE"), unit, reportReferenceRange (exact reference interval printed on the report e.g. "0.7 - 1.2" or "Upto 200" or "NEGATIVE", or "" if absent), qualitative (boolean), abnormal (boolean)}).
+                    items (array of {name, numericValue (number or null if qualitative like NEGATIVE/POSITIVE), displayValue (exact result string e.g. "0.97" or "NEGATIVE"), unit, reportReferenceRange (exact reference interval printed on the report e.g. "0.7 - 1.2", "< 25", "200 - 1200", or "" if absent), qualitative (boolean), abnormal (boolean)}).
                     """;
 
             String raw;
@@ -217,9 +221,11 @@ public class GeminiAiProvider implements AiProvider {
                 String name = it.path("name").asText("").trim();
                 if (name.isEmpty()) continue;
                 Double numVal = it.path("numericValue").isNumber() ? it.path("numericValue").asDouble() : null;
-                String disp = it.path("displayValue").asText(numVal != null ? String.valueOf(numVal) : "");
-                String unit = it.path("unit").asText("");
-                String ref = it.path("reportReferenceRange").asText("");
+                String disp = it.path("displayValue").asText(numVal != null ? String.valueOf(numVal) : "").trim();
+                if (numVal == null && isPlaceholderValue(disp)) continue;
+                String unit = it.path("unit").asText("").trim();
+                String ref = it.path("reportReferenceRange").asText("").trim();
+                if ("-".equals(ref) || "--".equals(ref)) ref = "";
                 boolean qual = it.path("qualitative").asBoolean(numVal == null);
                 boolean abnormal = it.path("abnormal").asBoolean(false);
                 items.add(new ExtractedLabItem(name, numVal, disp, unit, ref, qual, abnormal));
@@ -312,5 +318,15 @@ public class GeminiAiProvider implements AiProvider {
             throw new IllegalStateException("Empty text returned from Gemini generateContent");
         }
         return text;
+    }
+
+    private boolean isPlaceholderValue(String val) {
+        if (val == null || val.isBlank()) return true;
+        String norm = val.trim().toLowerCase(java.util.Locale.ROOT);
+        return norm.equals("-") || norm.equals("--") || norm.equals("---")
+                || norm.equals("n/a") || norm.equals("na") || norm.equals("null")
+                || norm.equals("none") || norm.equals("nil")
+                || norm.equals("pending") || norm.equals("not reported")
+                || norm.equals("not available") || norm.equals("blank");
     }
 }

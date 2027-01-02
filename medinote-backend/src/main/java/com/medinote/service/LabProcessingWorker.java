@@ -79,17 +79,27 @@ public class LabProcessingWorker {
             // 1. Prioritize structured Vision/LLM extraction (handles images, scanned PDFs, qualitative tests, and report ranges)
             if (visionResult.items() != null) {
                 for (var item : visionResult.items()) {
+                    if (item.name() == null || item.name().isBlank()) continue;
+                    String rawDisp = item.displayValue() != null ? item.displayValue().trim() : "";
+                    if (item.numericValue() == null && isPlaceholderResult(rawDisp)) {
+                        continue;
+                    }
                     BiomarkerResult classified;
                     if (item.qualitative() || item.numericValue() == null) {
-                        String disp = (item.displayValue() != null && !item.displayValue().isBlank())
-                                ? item.displayValue().trim().toUpperCase(Locale.ROOT)
-                                : "RECORDED";
-                        String ref = (item.reportReferenceRange() != null && !item.reportReferenceRange().isBlank())
+                        String disp = rawDisp.toUpperCase(Locale.ROOT);
+                        String ref = (item.reportReferenceRange() != null && !item.reportReferenceRange().isBlank()
+                                && !"-".equals(item.reportReferenceRange().trim())
+                                && !"--".equals(item.reportReferenceRange().trim()))
                                 ? item.reportReferenceRange().trim()
                                 : "NEGATIVE";
-                        boolean isNormal = !item.abnormal()
-                                && (disp.contains("NEGATIVE") || disp.contains("ABSENT")
-                                || disp.contains("NON") || disp.contains("NOT DETECTED"));
+                        boolean explicitlyAbnormal = item.abnormal()
+                                || disp.contains("POSITIVE") || disp.contains("REACTIVE")
+                                || disp.contains("DETECTED") || disp.contains("PRESENT")
+                                || disp.contains("ABNORMAL") || disp.contains("HIGH")
+                                || disp.contains("ELEVATED");
+                        if (disp.contains("NON-REACTIVE") || disp.contains("NON REACTIVE") || disp.contains("NOT DETECTED")) {
+                            explicitlyAbnormal = false;
+                        }
                         classified = new BiomarkerResult(
                                 item.name(),
                                 0.0,
@@ -97,15 +107,20 @@ public class LabProcessingWorker {
                                 item.unit() != null && !item.unit().isBlank() ? item.unit() : "Qualitative",
                                 ref,
                                 "REPORT",
-                                isNormal ? "NORMAL" : "HIGH"
+                                explicitlyAbnormal ? "HIGH" : "NORMAL"
                         );
                     } else {
+                        String cleanRef = (item.reportReferenceRange() != null
+                                && !"-".equals(item.reportReferenceRange().trim())
+                                && !"--".equals(item.reportReferenceRange().trim()))
+                                ? item.reportReferenceRange()
+                                : "";
                         classified = biomarkerExtractor.classifyFromStructured(
                                 item.name(),
                                 item.numericValue(),
                                 item.displayValue(),
                                 item.unit(),
-                                item.reportReferenceRange()
+                                cleanRef
                         );
                     }
                     merged.put(classified.name().toLowerCase(Locale.ROOT), classified);
@@ -153,5 +168,16 @@ public class LabProcessingWorker {
             labDocumentRepository.save(doc);
             progressMap.put(docId, new LabProgress("FAILED", 100));
         }
+    }
+
+    private boolean isPlaceholderResult(String val) {
+        if (val == null || val.isBlank()) return true;
+        String norm = val.trim().toLowerCase(Locale.ROOT);
+        return norm.equals("-") || norm.equals("--") || norm.equals("---")
+                || norm.equals("n/a") || norm.equals("na") || norm.equals("null")
+                || norm.equals("none") || norm.equals("nil")
+                || norm.equals("pending") || norm.equals("not reported")
+                || norm.equals("not available") || norm.equals("recorded")
+                || norm.equals("blank");
     }
 }

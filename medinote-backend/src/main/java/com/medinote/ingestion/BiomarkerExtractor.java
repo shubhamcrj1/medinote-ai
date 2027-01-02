@@ -68,7 +68,8 @@ public class BiomarkerExtractor {
             new BiomarkerRule("ESR", Pattern.compile("(?i)\\besr\\b(?:\\s*\\([^)]*\\))?\\s*[:=\\-]?\\s*(\\d+(?:\\.\\d+)?)"), "mm/hr", 0.0, 20.0, null, 100.0),
             new BiomarkerRule("Uric Acid", Pattern.compile("(?i)uric\\s*acid\\s*[:=\\-]?\\s*(\\d+(?:\\.\\d+)?)"), "mg/dL", 3.4, 7.0, null, 12.0),
             new BiomarkerRule("Rheumatoid Factor", Pattern.compile("(?i)(?:rheumatoid\\s*factor|\\brf\\b)\\s*[:=\\-]?\\s*(\\d+(?:\\.\\d+)?)"), "IU/mL", 0.0, 14.0, null, null),
-            new BiomarkerRule("Ferritin", Pattern.compile("(?i)ferritin\\s*[:=\\-]?\\s*(\\d+(?:\\.\\d+)?)"), "ng/mL", 20.0, 300.0, 10.0, 1000.0)
+            new BiomarkerRule("Ferritin", Pattern.compile("(?i)ferritin\\s*[:=\\-]?\\s*(\\d+(?:\\.\\d+)?)"), "ng/mL", 20.0, 300.0, 10.0, 1000.0),
+            new BiomarkerRule("Anti-CCP", Pattern.compile("(?i)(?:anti[-\\s]?cyclic\\s*citrullinated\\s*peptide(?:\\s*\\([^)]*\\))?|anti[-\\s]?ccp)\\s*[:=\\-]?\\s*(\\d+(?:\\.\\d+)?)"), "U/mL", 0.0, 25.0, null, null)
     );
 
     private static final List<QualitativeRule> QUALITATIVE_RULES = List.of(

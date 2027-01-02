@@ -139,6 +139,7 @@ export function PatientDashboard({ token }: { token: string }) {
   const [tab, setTab] = useState<PatientTab>('checkin');
   const [encounters, setEncounters] = useState<Encounter[]>([]);
   const [labs, setLabs] = useState<LabDocument[]>([]);
+  const [activeBatchDocIds, setActiveBatchDocIds] = useState<number[]>([]);
   const [trends, setTrends] = useState<BiomarkerTrendSeries[]>([]);
 
   // Simultaneous 1-tap + typed input states
@@ -310,18 +311,23 @@ export function PatientDashboard({ token }: { token: string }) {
     }
   };
 
-  const waitForLabCompletion = async () => {
+  const waitForLabCompletion = async (batchIds: number[]) => {
     for (let attempt = 0; attempt < 45; attempt++) {
       await new Promise((r) => setTimeout(r, 750));
       const latest = await loadAll();
-      const pending = latest.filter((d) => d.status === 'PROCESSING' || d.status === 'UPLOADED');
+      const batchDocs = latest.filter((d) => batchIds.includes(d.id));
+      const pending = batchDocs.filter((d) => d.status === 'PROCESSING' || d.status === 'UPLOADED');
       if (pending.length === 0) {
         setLabProgressPct(100);
-        const failed = latest.filter((d) => d.status === 'FAILED');
+        const failed = batchDocs.filter((d) => d.status === 'FAILED');
         if (failed.length > 0 && failed[0].errorMessage) {
           setError(`${failed[0].fileName}: ${failed[0].errorMessage}`);
         } else {
-          setMessage('Lab reports parsed! Biomarkers & reference ranges are ready.');
+          setMessage(
+            batchDocs.length > 1
+              ? `Parsed ${batchDocs.length} lab reports! Cumulative biomarkers & reference ranges are ready.`
+              : 'Lab report parsed! Biomarkers & reference ranges are ready.'
+          );
         }
         return;
       }
@@ -333,22 +339,31 @@ export function PatientDashboard({ token }: { token: string }) {
     setLabProgressPct(100);
   };
 
-  const handleMultiFileUpload = async (fileList: FileList | null) => {
+  const handleMultiFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const fileList = e.target.files;
     if (!fileList || fileList.length === 0) return;
     const files = Array.from(fileList);
+    e.target.value = '';
+
+    // Clear previous upload results before starting the new upload batch
+    setActiveBatchDocIds([]);
     setUploading(true);
     setLabProgressPct(12);
     setMessage('');
     setError('');
     try {
+      let batchIds: number[];
       if (files.length === 1) {
-        await api.uploadLab(token, files[0]);
+        const doc = await api.uploadLab(token, files[0]);
+        batchIds = [doc.id];
       } else {
-        await api.uploadLabsBatch(token, files);
+        const docs = await api.uploadLabsBatch(token, files);
+        batchIds = docs.map((d) => d.id);
       }
+      setActiveBatchDocIds(batchIds);
       setLabProgressPct(25);
       await loadAll();
-      await waitForLabCompletion();
+      await waitForLabCompletion(batchIds);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Upload failed');
     } finally {
@@ -356,12 +371,14 @@ export function PatientDashboard({ token }: { token: string }) {
     }
   };
 
-  const allParsedBiomarkers: BiomarkerResult[] = (() => {
-    const map = new Map<string, BiomarkerResult>();
-    for (const doc of labs) {
+  const activeBatchLabs = labs.filter((doc) => activeBatchDocIds.includes(doc.id));
+
+  const allParsedBiomarkers: (BiomarkerResult & { sourceFile?: string })[] = (() => {
+    const map = new Map<string, BiomarkerResult & { sourceFile?: string }>();
+    for (const doc of activeBatchLabs) {
       for (const b of doc.biomarkers || []) {
         if (!map.has(b.name.toLowerCase())) {
-          map.set(b.name.toLowerCase(), b);
+          map.set(b.name.toLowerCase(), { ...b, sourceFile: doc.fileName });
         }
       }
     }
@@ -532,7 +549,7 @@ export function PatientDashboard({ token }: { token: string }) {
                   type="file"
                   multiple
                   accept=".pdf,.txt,.jpg,.jpeg,.png,.webp,image/*"
-                  onChange={(e) => handleMultiFileUpload(e.target.files)}
+                  onChange={handleMultiFileUpload}
                   disabled={uploading || submitting}
                   className="text-xs text-slate-500 file:mr-2.5 file:py-2 file:px-3.5 file:rounded-xl file:border-0 file:text-xs file:font-semibold file:bg-teal-600 file:text-white hover:file:bg-teal-700 cursor-pointer"
                 />
@@ -540,23 +557,65 @@ export function PatientDashboard({ token }: { token: string }) {
             </div>
 
             {allParsedBiomarkers.length > 0 && (
-              <div className="pt-2 border-t border-slate-100 flex flex-wrap items-center gap-1.5">
-                <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400 mr-1">
-                  Active Biomarkers:
-                </span>
-                {allParsedBiomarkers.slice(0, 10).map((b, idx) => (
-                  <div
-                    key={idx}
-                    className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-lg bg-slate-50 border border-slate-200/80 text-[11px]"
+              <div className="pt-3 border-t border-slate-100 space-y-2.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
+                    Parsed Biomarkers ({allParsedBiomarkers.length}) · {activeBatchLabs.length} Report{activeBatchLabs.length === 1 ? '' : 's'}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setActiveBatchDocIds([])}
+                    className="text-[11px] font-medium text-slate-400 hover:text-slate-700 cursor-pointer"
                   >
-                    <span className="font-semibold text-slate-800">{b.name}</span>
-                    <span className="text-slate-600">
-                      {b.displayValue || b.value}
-                      {b.unit && b.unit !== 'Qualitative' ? ` ${b.unit}` : ''}
-                    </span>
-                    <BiomarkerBadge status={b.status} />
-                  </div>
-                ))}
+                    Clear Results
+                  </button>
+                </div>
+                <div className="overflow-x-auto rounded-2xl border border-slate-200/80">
+                  <table className="w-full text-left text-xs">
+                    <thead className="bg-slate-50 text-[11px] uppercase tracking-wider text-slate-500 border-b border-slate-200/80">
+                      <tr>
+                        <th className="px-3.5 py-2.5 font-semibold">Biomarker</th>
+                        <th className="px-3.5 py-2.5 font-semibold">Result</th>
+                        <th className="px-3.5 py-2.5 font-semibold">Unit</th>
+                        <th className="px-3.5 py-2.5 font-semibold">Reference Range</th>
+                        {activeBatchLabs.length > 1 && <th className="px-3.5 py-2.5 font-semibold">Report</th>}
+                        <th className="px-3.5 py-2.5 font-semibold text-right">Status</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100 bg-white">
+                      {allParsedBiomarkers.map((b, idx) => (
+                        <tr
+                          key={idx}
+                          className={
+                            b.status === 'CRITICAL'
+                              ? 'bg-rose-50/40'
+                              : b.status === 'HIGH' || b.status === 'LOW'
+                              ? 'bg-amber-50/30'
+                              : 'hover:bg-slate-50/70'
+                          }
+                        >
+                          <td className="px-3.5 py-2.5 font-semibold text-slate-900">{b.name}</td>
+                          <td className="px-3.5 py-2.5 font-bold text-slate-900">{b.displayValue || b.value}</td>
+                          <td className="px-3.5 py-2.5 text-slate-500">
+                            {b.unit && b.unit !== 'Qualitative' ? b.unit : '—'}
+                          </td>
+                          <td className="px-3.5 py-2.5 text-slate-600">
+                            <span>{b.referenceRange || 'Not specified'}</span>
+                            <span className="ml-1.5 text-[10px] text-slate-400">
+                              ({b.rangeSource === 'REPORT' ? 'Lab' : 'Std'})
+                            </span>
+                          </td>
+                          {activeBatchLabs.length > 1 && (
+                            <td className="px-3.5 py-2.5 text-slate-400 max-w-[140px] truncate">{b.sourceFile}</td>
+                          )}
+                          <td className="px-3.5 py-2.5 text-right">
+                            <BiomarkerBadge status={b.status} />
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
               </div>
             )}
           </div>
@@ -1160,7 +1219,7 @@ export function PatientDashboard({ token }: { token: string }) {
                 type="file"
                 multiple
                 accept=".pdf,.txt,.jpg,.jpeg,.png,.webp,image/*"
-                onChange={(e) => handleMultiFileUpload(e.target.files)}
+                onChange={handleMultiFileUpload}
                 disabled={uploading || submitting}
                 className="text-xs text-slate-500 file:mr-3 file:py-2 file:px-3 file:rounded-xl file:border-0 file:text-xs file:font-semibold file:bg-slate-900 file:text-white cursor-pointer"
               />
@@ -1170,48 +1229,81 @@ export function PatientDashboard({ token }: { token: string }) {
           {/* Unified Aggregated Biomarker Table */}
           {allParsedBiomarkers.length > 0 && (
             <div className="bg-white border border-slate-200/80 rounded-3xl p-5 shadow-xs space-y-3">
-              <div className="flex items-center justify-between">
+              <div className="flex flex-wrap items-center justify-between gap-2">
                 <h3 className="text-sm font-bold text-slate-900 flex items-center gap-2">
                   <Activity className="w-4 h-4 text-teal-600" />
-                  Unified Aggregated Biomarker Panel ({allParsedBiomarkers.length} Markers)
+                  Parsed Biomarker Table ({allParsedBiomarkers.length} Markers)
                 </h3>
-                <span className="text-[11px] text-slate-500">
-                  Merged across {labs.length} uploaded report(s)
-                </span>
-              </div>
-              <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
-                {allParsedBiomarkers.map((b, idx) => (
-                  <div
-                    key={idx}
-                    className="p-3 rounded-2xl border border-slate-200/80 bg-slate-50/50 flex items-center justify-between gap-2"
+                <div className="flex items-center gap-3">
+                  <span className="text-[11px] text-slate-500">
+                    Current upload: {activeBatchLabs.length} report{activeBatchLabs.length === 1 ? '' : 's'}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setActiveBatchDocIds([])}
+                    className="text-[11px] font-medium text-slate-400 hover:text-slate-700 cursor-pointer"
                   >
-                    <div className="min-w-0">
-                      <div className="font-bold text-xs text-slate-900 truncate">{b.name}</div>
-                      <div className="text-[10px] text-slate-400 truncate">
-                        {b.rangeSource === 'REPORT' ? 'Lab Ref' : 'Std Ref'}: {b.referenceRange}
-                      </div>
-                    </div>
-                    <div className="text-right shrink-0 space-y-1">
-                      <div className="text-xs font-bold text-slate-900">
-                        {b.displayValue || b.value}
-                        {b.unit && b.unit !== 'Qualitative' ? ` ${b.unit}` : ''}
-                      </div>
-                      <BiomarkerBadge status={b.status} />
-                    </div>
-                  </div>
-                ))}
+                    Clear
+                  </button>
+                </div>
+              </div>
+              <div className="overflow-x-auto rounded-2xl border border-slate-200/80">
+                <table className="w-full text-left text-xs">
+                  <thead className="bg-slate-50 text-[11px] uppercase tracking-wider text-slate-500 border-b border-slate-200/80">
+                    <tr>
+                      <th className="px-4 py-2.5 font-semibold">Biomarker</th>
+                      <th className="px-4 py-2.5 font-semibold">Result</th>
+                      <th className="px-4 py-2.5 font-semibold">Unit</th>
+                      <th className="px-4 py-2.5 font-semibold">Reference Range</th>
+                      {activeBatchLabs.length > 1 && <th className="px-4 py-2.5 font-semibold">Source Report</th>}
+                      <th className="px-4 py-2.5 font-semibold text-right">Status</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100 bg-white">
+                    {allParsedBiomarkers.map((b, idx) => (
+                      <tr
+                        key={idx}
+                        className={
+                          b.status === 'CRITICAL'
+                            ? 'bg-rose-50/40'
+                            : b.status === 'HIGH' || b.status === 'LOW'
+                            ? 'bg-amber-50/30'
+                            : 'hover:bg-slate-50/70'
+                        }
+                      >
+                        <td className="px-4 py-2.5 font-semibold text-slate-900">{b.name}</td>
+                        <td className="px-4 py-2.5 font-bold text-slate-900">{b.displayValue || b.value}</td>
+                        <td className="px-4 py-2.5 text-slate-500">
+                          {b.unit && b.unit !== 'Qualitative' ? b.unit : '—'}
+                        </td>
+                        <td className="px-4 py-2.5 text-slate-600">
+                          <span>{b.referenceRange || 'Not specified'}</span>
+                          <span className="ml-1.5 text-[10px] text-slate-400">
+                            ({b.rangeSource === 'REPORT' ? 'Lab' : 'Std'})
+                          </span>
+                        </td>
+                        {activeBatchLabs.length > 1 && (
+                          <td className="px-4 py-2.5 text-slate-400 max-w-[160px] truncate">{b.sourceFile}</td>
+                        )}
+                        <td className="px-4 py-2.5 text-right">
+                          <BiomarkerBadge status={b.status} />
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
               </div>
             </div>
           )}
 
           <BiomarkerTrends trends={trends} />
 
-          {/* Individual Source Files */}
-          {labs.length > 0 && (
+          {/* Individual Source Files in Current Batch */}
+          {activeBatchLabs.length > 0 && (
             <div className="bg-white border border-slate-200/80 rounded-3xl p-5 shadow-xs space-y-3">
-              <h3 className="text-sm font-bold text-slate-900">Source Documents ({labs.length})</h3>
+              <h3 className="text-sm font-bold text-slate-900">Current Upload Documents ({activeBatchLabs.length})</h3>
               <div className="grid sm:grid-cols-2 gap-3">
-                {labs.map((doc) => (
+                {activeBatchLabs.map((doc) => (
                   <div
                     key={doc.id}
                     className="rounded-2xl border border-slate-200/70 bg-slate-50/50 p-3.5 space-y-2"
