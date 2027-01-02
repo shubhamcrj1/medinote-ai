@@ -142,9 +142,9 @@ export function PatientDashboard({ token }: { token: string }) {
   const [activeBatchDocIds, setActiveBatchDocIds] = useState<number[]>([]);
   const [trends, setTrends] = useState<BiomarkerTrendSeries[]>([]);
 
-  // Simultaneous 1-tap + typed input states
-  const [complaint, setComplaint] = useState('Persistent fever & productive cough');
-  const [symptomTags, setSymptomTags] = useState<string[]>(['Fever > 38.5°C', 'Body Ache']);
+  // Simultaneous 1-tap + typed input states (empty by default until user types or picks a suggestion)
+  const [complaint, setComplaint] = useState('');
+  const [symptomTags, setSymptomTags] = useState<string[]>([]);
   const [customSymptom, setCustomSymptom] = useState('');
   const [allergies, setAllergies] = useState<string[]>([]);
   const [customAllergy, setCustomAllergy] = useState('');
