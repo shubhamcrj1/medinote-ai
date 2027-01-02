@@ -168,7 +168,7 @@ public class BiomarkerExtractor {
         String effectiveDisplay = displayValue;
         String effectiveRangeText = reportRangeText;
 
-        // Unit conversion for Indian / varying lab units
+        // Unit conversion for Indian & SI lab units
         if (lowerName.contains("platelet")) {
             ParsedRange rawRange = parseReportRange(reportRangeText, value);
             boolean isLakhsUnit = lowerUnit.contains("lakh") || lowerUnit.contains("lac") || lowerUnit.contains("10^5");
@@ -198,6 +198,42 @@ public class BiomarkerExtractor {
             if (rawRange != null && rawRange.max() != null && rawRange.max() >= 500.0) {
                 effectiveRangeText = formatNum(rawRange.min() / 1000.0) + " - " + formatNum(rawRange.max() / 1000.0) + " x10^3/uL";
             }
+        } else if (lowerName.contains("hemoglobin") && (lowerUnit.contains("g/l") || value > 35.0)) {
+            effectiveValue = Math.round((value / 10.0) * 10.0) / 10.0;
+            effectiveUnit = "g/dL";
+            effectiveDisplay = formatNum(effectiveValue);
+        } else if (lowerName.contains("glucose") && lowerUnit.contains("mmol")) {
+            effectiveValue = Math.round(value * 18.018 * 10.0) / 10.0;
+            effectiveUnit = "mg/dL";
+            effectiveDisplay = formatNum(effectiveValue);
+        } else if ((lowerName.contains("ldl") || lowerName.contains("hdl")) && lowerUnit.contains("mmol")) {
+            effectiveValue = Math.round(value * 38.67 * 10.0) / 10.0;
+            effectiveUnit = "mg/dL";
+            effectiveDisplay = formatNum(effectiveValue);
+        } else if (lowerName.contains("triglyceride") && lowerUnit.contains("mmol")) {
+            effectiveValue = Math.round(value * 88.57 * 10.0) / 10.0;
+            effectiveUnit = "mg/dL";
+            effectiveDisplay = formatNum(effectiveValue);
+        } else if (lowerName.contains("creatinine") && (lowerUnit.contains("umol") || lowerUnit.contains("µmol"))) {
+            effectiveValue = Math.round((value / 88.4) * 100.0) / 100.0;
+            effectiveUnit = "mg/dL";
+            effectiveDisplay = formatNum(effectiveValue);
+        } else if (lowerName.contains("bilirubin") && (lowerUnit.contains("umol") || lowerUnit.contains("µmol"))) {
+            effectiveValue = Math.round((value / 17.1) * 100.0) / 100.0;
+            effectiveUnit = "mg/dL";
+            effectiveDisplay = formatNum(effectiveValue);
+        } else if (lowerName.contains("calcium") && lowerUnit.contains("mmol")) {
+            effectiveValue = Math.round(value * 4.008 * 10.0) / 10.0;
+            effectiveUnit = "mg/dL";
+            effectiveDisplay = formatNum(effectiveValue);
+        } else if (lowerName.contains("uric") && (lowerUnit.contains("umol") || lowerUnit.contains("µmol"))) {
+            effectiveValue = Math.round((value / 59.48) * 10.0) / 10.0;
+            effectiveUnit = "mg/dL";
+            effectiveDisplay = formatNum(effectiveValue);
+        } else if (lowerName.contains("crp") && lowerUnit.contains("mg/dl")) {
+            effectiveValue = Math.round(value * 10.0 * 10.0) / 10.0;
+            effectiveUnit = "mg/L";
+            effectiveDisplay = formatNum(effectiveValue);
         }
 
         ParsedRange parsed = parseReportRange(effectiveRangeText, effectiveValue);
