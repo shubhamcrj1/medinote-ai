@@ -75,6 +75,39 @@ public class ClinicalEncounter {
     @Column(name = "ai_provider_used", length = 60)
     private String aiProviderUsed;
 
+    @Column(name = "allergies_json", columnDefinition = "TEXT")
+    private String allergiesJson;
+
+    @Column(name = "existing_conditions_json", columnDefinition = "TEXT")
+    private String existingConditionsJson;
+
+    @Column(name = "symptom_tags_json", columnDefinition = "TEXT")
+    private String symptomTagsJson;
+
+    @Column(name = "follow_up_answers_json", columnDefinition = "TEXT")
+    private String followUpAnswersJson;
+
+    @Column(name = "preliminary_causes_json", columnDefinition = "TEXT")
+    private String preliminaryCausesJson;
+
+    @Column(name = "follow_up_questions_json", columnDefinition = "TEXT")
+    private String followUpQuestionsJson;
+
+    @Column(name = "recommended_meds_json", columnDefinition = "TEXT")
+    private String recommendedMedsJson;
+
+    @Column(name = "confidence_score")
+    private Integer confidenceScore;
+
+    @Column(name = "doctor_approval_status", length = 40)
+    private String doctorApprovalStatus;
+
+    @Column(name = "doctor_approved_at")
+    private Instant doctorApprovedAt;
+
+    @Column(name = "review_sla_deadline")
+    private Instant reviewSlaDeadline;
+
     @Version
     @Column(nullable = false)
     private Long version = 0L;
@@ -131,6 +164,28 @@ public class ClinicalEncounter {
     public void setDoctorNotes(String doctorNotes) { this.doctorNotes = doctorNotes; }
     public String getAiProviderUsed() { return aiProviderUsed; }
     public void setAiProviderUsed(String aiProviderUsed) { this.aiProviderUsed = aiProviderUsed; }
+    public String getAllergiesJson() { return allergiesJson; }
+    public void setAllergiesJson(String allergiesJson) { this.allergiesJson = allergiesJson; }
+    public String getExistingConditionsJson() { return existingConditionsJson; }
+    public void setExistingConditionsJson(String existingConditionsJson) { this.existingConditionsJson = existingConditionsJson; }
+    public String getSymptomTagsJson() { return symptomTagsJson; }
+    public void setSymptomTagsJson(String symptomTagsJson) { this.symptomTagsJson = symptomTagsJson; }
+    public String getFollowUpAnswersJson() { return followUpAnswersJson; }
+    public void setFollowUpAnswersJson(String followUpAnswersJson) { this.followUpAnswersJson = followUpAnswersJson; }
+    public String getPreliminaryCausesJson() { return preliminaryCausesJson; }
+    public void setPreliminaryCausesJson(String preliminaryCausesJson) { this.preliminaryCausesJson = preliminaryCausesJson; }
+    public String getFollowUpQuestionsJson() { return followUpQuestionsJson; }
+    public void setFollowUpQuestionsJson(String followUpQuestionsJson) { this.followUpQuestionsJson = followUpQuestionsJson; }
+    public String getRecommendedMedsJson() { return recommendedMedsJson; }
+    public void setRecommendedMedsJson(String recommendedMedsJson) { this.recommendedMedsJson = recommendedMedsJson; }
+    public Integer getConfidenceScore() { return confidenceScore; }
+    public void setConfidenceScore(Integer confidenceScore) { this.confidenceScore = confidenceScore; }
+    public String getDoctorApprovalStatus() { return doctorApprovalStatus; }
+    public void setDoctorApprovalStatus(String doctorApprovalStatus) { this.doctorApprovalStatus = doctorApprovalStatus; }
+    public Instant getDoctorApprovedAt() { return doctorApprovedAt; }
+    public void setDoctorApprovedAt(Instant doctorApprovedAt) { this.doctorApprovedAt = doctorApprovedAt; }
+    public Instant getReviewSlaDeadline() { return reviewSlaDeadline; }
+    public void setReviewSlaDeadline(Instant reviewSlaDeadline) { this.reviewSlaDeadline = reviewSlaDeadline; }
     public Long getVersion() { return version; }
     public Instant getCreatedAt() { return createdAt; }
     public Instant getUpdatedAt() { return updatedAt; }

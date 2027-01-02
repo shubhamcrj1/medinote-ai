@@ -71,11 +71,21 @@ export const api = {
       diastolicBp?: number;
       temperatureC?: number;
       spo2?: number;
+      symptomTags?: string[];
+      allergies?: string[];
+      existingConditions?: string[];
     }
   ) =>
     request<Encounter>(
       '/encounters',
       { method: 'POST', body: JSON.stringify(payload) },
+      token
+    ),
+
+  submitFollowUp: (token: string, id: number, answers: Record<string, string>) =>
+    request<Encounter>(
+      `/encounters/${id}/followup`,
+      { method: 'POST', body: JSON.stringify({ answers }) },
       token
     ),
 
@@ -94,6 +104,25 @@ export const api = {
     request<Encounter>(
       `/encounters/${id}/soap`,
       { method: 'PUT', body: JSON.stringify(payload) },
+      token
+    ),
+
+  approveAssessment: (
+    token: string,
+    id: number,
+    payload: {
+      soapSubjective?: string;
+      soapObjective?: string;
+      soapAssessment?: string;
+      soapPlan?: string;
+      doctorNotes?: string;
+      approvedMeds?: import('./types').RecommendedMedication[];
+      modified?: boolean;
+    }
+  ) =>
+    request<Encounter>(
+      `/encounters/${id}/approve`,
+      { method: 'POST', body: JSON.stringify(payload) },
       token
     ),
 

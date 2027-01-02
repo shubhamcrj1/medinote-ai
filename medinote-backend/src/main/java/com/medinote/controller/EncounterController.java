@@ -2,7 +2,9 @@ package com.medinote.controller;
 
 import com.medinote.domain.User;
 import com.medinote.dto.EncounterDtos.CreateEncounterRequest;
+import com.medinote.dto.EncounterDtos.DoctorApprovalRequest;
 import com.medinote.dto.EncounterDtos.EncounterResponse;
+import com.medinote.dto.EncounterDtos.FollowUpAnswersRequest;
 import com.medinote.dto.EncounterDtos.UpdateSoapRequest;
 import com.medinote.service.EncounterService;
 import jakarta.validation.Valid;
@@ -43,6 +45,16 @@ public class EncounterController {
         return encounterService.getEncounter(currentUser, id);
     }
 
+    @PostMapping("/{id}/followup")
+    @PreAuthorize("hasAnyRole('PATIENT', 'DOCTOR', 'ADMIN')")
+    public EncounterResponse submitFollowUp(
+            @AuthenticationPrincipal User currentUser,
+            @PathVariable Long id,
+            @Valid @RequestBody FollowUpAnswersRequest request
+    ) {
+        return encounterService.submitFollowUp(currentUser, id, request);
+    }
+
     @PutMapping("/{id}/soap")
     @PreAuthorize("hasAnyRole('DOCTOR', 'ADMIN')")
     public EncounterResponse updateSoap(
@@ -51,5 +63,16 @@ public class EncounterController {
             @Valid @RequestBody UpdateSoapRequest request
     ) {
         return encounterService.updateSoap(doctor, id, request);
+    }
+
+    @PostMapping("/{id}/approve")
+    @PreAuthorize("hasAnyRole('DOCTOR', 'ADMIN')")
+    public EncounterResponse approve(
+            @AuthenticationPrincipal User doctor,
+            @PathVariable Long id,
+            @RequestBody(required = false) DoctorApprovalRequest request
+    ) {
+        return encounterService.approveAssessment(
+                doctor, id, request != null ? request : new DoctorApprovalRequest(null, null, null, null, null, null, false));
     }
 }

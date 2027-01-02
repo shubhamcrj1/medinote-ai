@@ -9,6 +9,7 @@ import org.springframework.http.MediaType;
 import org.springframework.stereotype.Component;
 import org.springframework.web.client.RestClient;
 
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 
@@ -83,6 +84,101 @@ public class GeminiAiProvider implements AiProvider {
             );
         } catch (Exception e) {
             return fallback.generateSoapNote(encounter, recentLabs);
+        }
+    }
+
+    @Override
+    public ClinicalAssessmentResult assessClinicalCase(
+            ClinicalEncounter encounter,
+            List<BiomarkerResult> recentLabs,
+            List<String> symptomTags,
+            List<String> allergies,
+            List<String> existingConditions,
+            java.util.Map<String, String> followUpAnswers
+    ) {
+        String prompt = """
+                You are a clinical decision-support copilot. Return ONLY valid JSON with keys:
+                confidenceScore (integer 0-100),
+                possibleCauses (array of {condition, confidencePct, reasoning}),
+                followUpQuestions (array of 2-3 {id, question, options (3-4 clickable choices)} ONLY IF confidenceScore < 75 and followUpAnswers is empty, else []),
+                recommendedMeds (array of {drugName, drugClass, dosage, frequency, duration, indication, allergyConflictNote}).
+                CRITICAL SAFETY: The patient has Allergies/Intolerances: %s and Existing Conditions: %s.
+                NEVER recommend any medication that conflicts with their allergies or conditions; choose safe alternatives and note why.
+                Chief complaint: %s
+                Symptoms detail: %s
+                Selected symptom chips: %s
+                Follow-up Q&A so far: %s
+                Vitals: HR=%s, BP=%s/%s, Temp=%sC, SpO2=%s%%
+                Recent labs: %s
+                """.formatted(
+                allergies != null && !allergies.isEmpty() ? allergies : List.of("None reported"),
+                existingConditions != null && !existingConditions.isEmpty() ? existingConditions : List.of("None reported"),
+                encounter.getChiefComplaint(),
+                encounter.getSymptomsDetail(),
+                symptomTags != null ? symptomTags : List.of(),
+                followUpAnswers != null ? followUpAnswers : java.util.Map.of(),
+                encounter.getHeartRate(),
+                encounter.getSystolicBp(),
+                encounter.getDiastolicBp(),
+                encounter.getTemperatureC(),
+                encounter.getSpo2(),
+                recentLabs
+        );
+        try {
+            String raw = callGemini(prompt, true);
+            String cleaned = raw.replaceAll("(?s)^```json\\s*|```$", "").trim();
+            JsonNode node = objectMapper.readTree(cleaned);
+
+            int confidence = Math.max(20, Math.min(98, node.path("confidenceScore").asInt(70)));
+
+            List<com.medinote.dto.EncounterDtos.PossibleCause> causes = new ArrayList<>();
+            for (JsonNode c : node.path("possibleCauses")) {
+                causes.add(new com.medinote.dto.EncounterDtos.PossibleCause(
+                        c.path("condition").asText("Unspecified Condition"),
+                        c.path("confidencePct").asInt(50),
+                        c.path("reasoning").asText(""),
+                        true
+                ));
+            }
+
+            List<com.medinote.dto.EncounterDtos.FollowUpQuestion> questions = new ArrayList<>();
+            if (followUpAnswers == null || followUpAnswers.isEmpty()) {
+                for (JsonNode q : node.path("followUpQuestions")) {
+                    List<String> opts = new ArrayList<>();
+                    for (JsonNode opt : q.path("options")) {
+                        opts.add(opt.asText());
+                    }
+                    if (!opts.isEmpty()) {
+                        questions.add(new com.medinote.dto.EncounterDtos.FollowUpQuestion(
+                                q.path("id").asText("q_" + (questions.size() + 1)),
+                                q.path("question").asText(),
+                                opts
+                        ));
+                    }
+                }
+            }
+
+            List<com.medinote.dto.EncounterDtos.RecommendedMedication> meds = new ArrayList<>();
+            for (JsonNode m : node.path("recommendedMeds")) {
+                meds.add(new com.medinote.dto.EncounterDtos.RecommendedMedication(
+                        m.path("drugName").asText(),
+                        m.path("drugClass").asText("Medication"),
+                        m.path("dosage").asText("Standard"),
+                        m.path("frequency").asText("As directed"),
+                        m.path("duration").asText("5 days"),
+                        m.path("indication").asText(""),
+                        true,
+                        m.path("allergyConflictNote").asText(""),
+                        false
+                ));
+            }
+
+            if (causes.isEmpty()) {
+                return fallback.assessClinicalCase(encounter, recentLabs, symptomTags, allergies, existingConditions, followUpAnswers);
+            }
+            return new ClinicalAssessmentResult(confidence, causes, questions, meds);
+        } catch (Exception e) {
+            return fallback.assessClinicalCase(encounter, recentLabs, symptomTags, allergies, existingConditions, followUpAnswers);
         }
     }
 

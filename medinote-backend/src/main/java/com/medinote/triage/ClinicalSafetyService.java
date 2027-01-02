@@ -65,4 +65,66 @@ public class ClinicalSafetyService {
         }
         return alerts;
     }
+
+    public List<com.medinote.dto.EncounterDtos.RecommendedMedication> checkMedicationAllergies(
+            List<com.medinote.dto.EncounterDtos.RecommendedMedication> meds,
+            List<String> allergies,
+            List<String> existingConditions
+    ) {
+        if (meds == null || meds.isEmpty()) return List.of();
+        String allergyText = allergies == null ? "" : String.join(" ", allergies).toLowerCase(Locale.ROOT);
+        String condText = existingConditions == null ? "" : String.join(" ", existingConditions).toLowerCase(Locale.ROOT);
+
+        List<com.medinote.dto.EncounterDtos.RecommendedMedication> checked = new ArrayList<>();
+        for (var m : meds) {
+            String drug = ((m.drugName() != null ? m.drugName() : "") + " "
+                    + (m.drugClass() != null ? m.drugClass() : "")).toLowerCase(Locale.ROOT);
+            boolean safe = true;
+            String note = m.allergyConflictNote();
+
+            if (allergyText.contains("penicillin") && (drug.contains("amoxicillin") || drug.contains("ampicillin") || drug.contains("augmentin") || drug.contains("penicillin"))) {
+                safe = false;
+                note = "CONTRAINDICATED: Patient has Penicillin allergy. Substitute with Macrolide/Doxycycline.";
+            } else if ((allergyText.contains("nsaid") || allergyText.contains("ibuprofen") || allergyText.contains("aspirin"))
+                    && (drug.contains("ibuprofen") || drug.contains("naproxen") || drug.contains("diclofenac") || drug.contains("aspirin") || drug.contains("nsaid"))) {
+                safe = false;
+                note = "CONTRAINDICATED: Patient has NSAID intolerance/allergy. Use Paracetamol instead.";
+            } else if (allergyText.contains("sulfa") && (drug.contains("sulfa") || drug.contains("bactrim") || drug.contains("trimethoprim"))) {
+                safe = false;
+                note = "CONTRAINDICATED: Patient has Sulfa drug allergy.";
+            } else if (allergyText.contains("cephalosporin") && (drug.contains("cef") || drug.contains("cephalexin"))) {
+                safe = false;
+                note = "CONTRAINDICATED: Patient has Cephalosporin allergy.";
+            } else if ((allergyText.contains("macrolide") || allergyText.contains("azithromycin"))
+                    && (drug.contains("azithromycin") || drug.contains("clarithromycin") || drug.contains("erythromycin"))) {
+                safe = false;
+                note = "CONTRAINDICATED: Patient has Macrolide allergy.";
+            } else if ((allergyText.contains("codeine") || allergyText.contains("opioid"))
+                    && (drug.contains("codeine") || drug.contains("tramadol") || drug.contains("morphine"))) {
+                safe = false;
+                note = "CONTRAINDICATED: Patient has Opioid/Codeine intolerance.";
+            } else if ((condText.contains("gastritis") || condText.contains("ulcer") || condText.contains("kidney") || condText.contains("ckd"))
+                    && (drug.contains("ibuprofen") || drug.contains("naproxen") || drug.contains("diclofenac") || drug.contains("nsaid"))) {
+                safe = false;
+                note = "CAUTION: Avoid NSAIDs with Gastritis/Ulcer or Kidney Disease. Prefer Paracetamol.";
+            } else if (condText.contains("kidney") && drug.contains("metformin")) {
+                safe = false;
+                note = "CAUTION: Verify eGFR before prescribing Metformin in Kidney Disease.";
+            } else if (allergyText.contains("lactose") && (note == null || note.isBlank())) {
+                note = "Verified: Request lactose-free tablet/capsule formulation.";
+            }
+
+            if (safe && (note == null || note.isBlank())) {
+                note = allergies == null || allergies.isEmpty() || allergyText.contains("none")
+                        ? "No known drug allergies reported."
+                        : "Cleared against recorded allergies (" + String.join(", ", allergies) + ").";
+            }
+
+            checked.add(new com.medinote.dto.EncounterDtos.RecommendedMedication(
+                    m.drugName(), m.drugClass(), m.dosage(), m.frequency(),
+                    m.duration(), m.indication(), safe, note, m.approvedByDoctor()
+            ));
+        }
+        return checked;
+    }
 }

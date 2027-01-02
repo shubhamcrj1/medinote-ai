@@ -19,6 +19,31 @@ export interface SafetyAlert {
   recommendation: string;
 }
 
+export interface PossibleCause {
+  condition: string;
+  confidencePct: number;
+  reasoning: string;
+  unverified: boolean;
+}
+
+export interface FollowUpQuestion {
+  id: string;
+  question: string;
+  options: string[];
+}
+
+export interface RecommendedMedication {
+  drugName: string;
+  drugClass: string;
+  dosage: string;
+  frequency: string;
+  duration: string;
+  indication: string;
+  allergySafe: boolean;
+  allergyConflictNote: string;
+  approvedByDoctor: boolean;
+}
+
 export interface Encounter {
   id: number;
   patientId: number;
@@ -45,6 +70,17 @@ export interface Encounter {
   patientFriendlySummary: string;
   doctorNotes?: string;
   aiProviderUsed?: string;
+  symptomTags?: string[];
+  allergies?: string[];
+  existingConditions?: string[];
+  confidenceScore?: number;
+  doctorApprovalStatus?: 'NEEDS_MORE_INFO' | 'PENDING_DOCTOR_APPROVAL' | 'APPROVED' | 'MODIFIED_BY_DOCTOR' | string;
+  reviewSlaDeadline?: string;
+  doctorApprovedAt?: string;
+  preliminaryCauses?: PossibleCause[];
+  followUpQuestions?: FollowUpQuestion[];
+  followUpAnswers?: Record<string, string>;
+  recommendedMeds?: RecommendedMedication[];
   version: number;
   createdAt: string;
   updatedAt: string;

@@ -6,10 +6,13 @@ import {
   Clock,
   FileSearch,
   FlaskConical,
+  Pill,
   Printer,
   Send,
   ShieldAlert,
+  ShieldCheck,
   Sparkles,
+  Trash2,
   Zap,
 } from 'lucide-react';
 import { api } from '../api';
@@ -18,6 +21,7 @@ import type {
   Encounter,
   LabDocument,
   RagQueryResponse,
+  RecommendedMedication,
   TriageLevel,
 } from '../types';
 import { BiomarkerTrends } from './BiomarkerTrends';
@@ -29,12 +33,27 @@ const SUGGESTED_QUESTIONS = [
   'Compare recent vitals and risk factors',
 ];
 
+const MED_CATALOG: RecommendedMedication[] = [
+  { drugName: 'Paracetamol (Acetaminophen)', drugClass: 'Analgesic / Antipyretic', dosage: '500 mg', frequency: 'Every 6–8 hours', duration: '3–5 days', indication: 'Fever & pain (NSAID-free)', allergySafe: true, allergyConflictNote: '', approvedByDoctor: true },
+  { drugName: 'Azithromycin', drugClass: 'Macrolide Antibiotic', dosage: '500 mg', frequency: 'Once daily', duration: '3–5 days', indication: 'Penicillin-safe respiratory antibiotic', allergySafe: true, allergyConflictNote: '', approvedByDoctor: true },
+  { drugName: 'Amoxicillin-Clavulanate', drugClass: 'Beta-lactam Antibiotic', dosage: '625 mg', frequency: 'Twice daily', duration: '5 days', indication: 'Bacterial respiratory infection', allergySafe: true, allergyConflictNote: '', approvedByDoctor: true },
+  { drugName: 'Doxycycline', drugClass: 'Tetracycline Antibiotic', dosage: '100 mg', frequency: 'Twice daily', duration: '5 days', indication: 'Broad-spectrum atypical coverage', allergySafe: true, allergyConflictNote: '', approvedByDoctor: true },
+  { drugName: 'Ibuprofen', drugClass: 'NSAID', dosage: '400 mg', frequency: 'Every 8 hours after food', duration: '3 days', indication: 'Anti-inflammatory pain relief', allergySafe: true, allergyConflictNote: '', approvedByDoctor: true },
+  { drugName: 'Pantoprazole', drugClass: 'Proton Pump Inhibitor', dosage: '40 mg', frequency: 'Once daily before breakfast', duration: '14 days', indication: 'Acid reflux / gastroprotection', allergySafe: true, allergyConflictNote: '', approvedByDoctor: true },
+  { drugName: 'Cetirizine', drugClass: '2nd-Gen Antihistamine', dosage: '10 mg', frequency: 'Once at bedtime', duration: '5 days', indication: 'Allergy / nasal congestion', allergySafe: true, allergyConflictNote: '', approvedByDoctor: true },
+  { drugName: 'Ondansetron', drugClass: 'Antiemetic', dosage: '4 mg', frequency: 'Every 8 hours if nauseous', duration: '3 days', indication: 'Nausea / vomiting control', allergySafe: true, allergyConflictNote: '', approvedByDoctor: true },
+  { drugName: 'Metformin SR', drugClass: 'Biguanide', dosage: '500 mg', frequency: 'Once daily with dinner', duration: '30 days', indication: 'Glycemic control', allergySafe: true, allergyConflictNote: '', approvedByDoctor: true },
+];
+
 export function DoctorDashboard({ token }: { token: string }) {
   const [encounters, setEncounters] = useState<Encounter[]>([]);
   const [triageFilter, setTriageFilter] = useState<'ALL' | TriageLevel>('ALL');
   const [selected, setSelected] = useState<Encounter | null>(null);
   const [labs, setLabs] = useState<LabDocument[]>([]);
   const [trends, setTrends] = useState<BiomarkerTrendSeries[]>([]);
+  const [medDrafts, setMedDrafts] = useState<RecommendedMedication[]>([]);
+  const [medModified, setMedModified] = useState(false);
+  const [approving, setApproving] = useState(false);
   const [soapForm, setSoapForm] = useState({
     soapSubjective: '',
     soapObjective: '',
@@ -53,6 +72,8 @@ export function DoctorDashboard({ token }: { token: string }) {
     setSelected(enc);
     setSaveMsg('');
     setRagResponse(null);
+    setMedDrafts(enc.recommendedMeds || []);
+    setMedModified(false);
     setSoapForm({
       soapSubjective: enc.soapSubjective || '',
       soapObjective: enc.soapObjective || '',
@@ -74,6 +95,27 @@ export function DoctorDashboard({ token }: { token: string }) {
       if (list.length > 0) selectEncounter(list[0]);
     });
   }, [token]);
+
+  const handleApproveAssessment = async () => {
+    if (!selected) return;
+    setApproving(true);
+    setSaveMsg('');
+    try {
+      const updated = await api.approveAssessment(token, selected.id, {
+        ...soapForm,
+        approvedMeds: medDrafts,
+        modified: medModified,
+      });
+      setSelected(updated);
+      setMedDrafts(updated.recommendedMeds || []);
+      setEncounters((prev) => prev.map((item) => (item.id === updated.id ? updated : item)));
+      setSaveMsg('Assessment & allergy-checked prescription approved and released to patient.');
+    } catch (err) {
+      setSaveMsg(err instanceof Error ? err.message : 'Failed to approve');
+    } finally {
+      setApproving(false);
+    }
+  };
 
   const handleSaveSoap = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -366,6 +408,139 @@ export function DoctorDashboard({ token }: { token: string }) {
                     )}
                   </div>
                 )}
+              </div>
+
+              {/* AI Differential & Allergy-Safe Rx Approval */}
+              <div className="bg-white border border-slate-200/80 rounded-3xl p-5 sm:p-6 shadow-xs space-y-4">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <h3 className="text-sm font-bold text-slate-900 flex items-center gap-2">
+                    <Pill className="w-4 h-4 text-teal-600" />
+                    AI Differential &amp; Allergy-Safe Prescription Approval
+                  </h3>
+                  <span
+                    className={`px-2.5 py-1 rounded-full text-[11px] font-bold border ${
+                      selected.doctorApprovalStatus === 'APPROVED' ||
+                      selected.doctorApprovalStatus === 'MODIFIED_BY_DOCTOR'
+                        ? 'bg-emerald-50 border-emerald-200 text-emerald-700'
+                        : 'bg-amber-50 border-amber-200 text-amber-800'
+                    }`}
+                  >
+                    {selected.doctorApprovalStatus || 'PENDING_DOCTOR_APPROVAL'}
+                    {selected.confidenceScore != null ? ` · ${selected.confidenceScore}% AI Conf.` : ''}
+                  </span>
+                </div>
+
+                {/* Patient Allergies & Conditions Banner */}
+                <div className="p-3 rounded-2xl bg-rose-50/70 border border-rose-200 text-xs flex flex-wrap items-center gap-3">
+                  <span className="font-bold text-rose-900">
+                    Allergies / Intolerances:{' '}
+                    {selected.allergies && selected.allergies.length > 0
+                      ? selected.allergies.join(', ')
+                      : 'None Reported'}
+                  </span>
+                  {selected.existingConditions && selected.existingConditions.length > 0 && (
+                    <span className="text-slate-700">
+                      <strong>Conditions:</strong> {selected.existingConditions.join(', ')}
+                    </span>
+                  )}
+                </div>
+
+                {/* Preliminary Causes */}
+                {selected.preliminaryCauses && selected.preliminaryCauses.length > 0 && (
+                  <div className="grid sm:grid-cols-2 gap-2.5">
+                    {selected.preliminaryCauses.map((c, idx) => (
+                      <div key={idx} className="rounded-2xl border border-slate-200/80 bg-slate-50/60 p-3 text-xs space-y-1">
+                        <div className="flex items-center justify-between gap-2 font-bold text-slate-900">
+                          <span>{c.condition}</span>
+                          <span className="text-teal-700">{c.confidencePct}%</span>
+                        </div>
+                        <p className="text-[11px] text-slate-600">{c.reasoning}</p>
+                      </div>
+                    ))}
+                  </div>
+                )}
+
+                {/* Meds list + Dropdown Add */}
+                <div className="space-y-2.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
+                      Recommended Medications ({medDrafts.length})
+                    </span>
+                    <select
+                      value=""
+                      onChange={(e) => {
+                        const picked = MED_CATALOG.find((m) => m.drugName === e.target.value);
+                        if (picked) {
+                          setMedDrafts([...medDrafts, picked]);
+                          setMedModified(true);
+                        }
+                      }}
+                      className="px-3 py-1.5 rounded-xl border border-slate-200 text-xs bg-white"
+                    >
+                      <option value="">+ Add medication from formulary...</option>
+                      {MED_CATALOG.map((m) => (
+                        <option key={m.drugName} value={m.drugName}>
+                          {m.drugName} ({m.dosage})
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  {medDrafts.map((m, idx) => (
+                    <div
+                      key={idx}
+                      className={`rounded-2xl border p-3 text-xs flex items-start justify-between gap-3 ${
+                        m.allergySafe ? 'bg-slate-50/60 border-slate-200' : 'bg-rose-50 border-rose-300'
+                      }`}
+                    >
+                      <div className="space-y-1">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="font-bold text-slate-900">
+                            {m.drugName} ({m.dosage})
+                          </span>
+                          {m.allergySafe ? (
+                            <span className="inline-flex items-center gap-1 text-[10px] font-semibold text-emerald-700 bg-emerald-50 border border-emerald-200 px-2 py-0.5 rounded-full">
+                              <ShieldCheck className="w-3 h-3" /> Allergy-Safe
+                            </span>
+                          ) : (
+                            <span className="inline-flex items-center gap-1 text-[10px] font-semibold text-rose-700 bg-rose-100 border border-rose-300 px-2 py-0.5 rounded-full">
+                              <ShieldAlert className="w-3 h-3" /> Conflict
+                            </span>
+                          )}
+                        </div>
+                        <div className="text-[11px] text-slate-600">
+                          {m.frequency} · {m.duration} — {m.indication}
+                        </div>
+                        {m.allergyConflictNote && (
+                          <div className="text-[10px] text-slate-500">{m.allergyConflictNote}</div>
+                        )}
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setMedDrafts(medDrafts.filter((_, i) => i !== idx));
+                          setMedModified(true);
+                        }}
+                        className="text-slate-400 hover:text-rose-600 cursor-pointer p-1"
+                        title="Remove medication"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  ))}
+                </div>
+
+                <div className="flex justify-end">
+                  <button
+                    type="button"
+                    disabled={approving}
+                    onClick={handleApproveAssessment}
+                    className="inline-flex items-center gap-1.5 px-5 py-2.5 rounded-xl bg-teal-600 hover:bg-teal-700 text-white text-xs font-semibold transition cursor-pointer disabled:opacity-60"
+                  >
+                    <ShieldCheck className="w-4 h-4" />
+                    {approving ? 'Verifying & Releasing...' : 'Approve Assessment & Release Rx'}
+                  </button>
+                </div>
               </div>
 
               {/* SOAP Note Editor */}

@@ -91,6 +91,142 @@ public class MockClinicalAiProvider implements AiProvider {
     }
 
     @Override
+    public ClinicalAssessmentResult assessClinicalCase(
+            ClinicalEncounter encounter,
+            List<BiomarkerResult> recentLabs,
+            List<String> symptomTags,
+            List<String> allergies,
+            List<String> existingConditions,
+            java.util.Map<String, String> followUpAnswers
+    ) {
+        String text = (encounter.getChiefComplaint() + " " + encounter.getSymptomsDetail() + " "
+                + (symptomTags != null ? String.join(" ", symptomTags) : "")).toLowerCase(Locale.ROOT);
+        String allergyText = allergies != null ? String.join(" ", allergies).toLowerCase(Locale.ROOT) : "";
+        String condText = existingConditions != null ? String.join(" ", existingConditions).toLowerCase(Locale.ROOT) : "";
+        boolean hasFollowUp = followUpAnswers != null && !followUpAnswers.isEmpty();
+
+        int tagCount = symptomTags != null ? symptomTags.size() : 0;
+        int baseConf = (tagCount >= 3 ? 72 : 58) + (hasFollowUp ? 18 : 0);
+        if (encounter.getSpo2() != null && encounter.getSpo2() < 92) baseConf = Math.max(baseConf, 84);
+        int confidence = Math.min(93, baseConf);
+
+        List<com.medinote.dto.EncounterDtos.PossibleCause> causes = new ArrayList<>();
+        List<com.medinote.dto.EncounterDtos.RecommendedMedication> meds = new ArrayList<>();
+
+        if (text.contains("chest") || text.contains("radiating")) {
+            causes.add(new com.medinote.dto.EncounterDtos.PossibleCause(
+                    "Acute Coronary Syndrome / Angina (Rule Out)", Math.min(90, confidence),
+                    "Chest tightness/pain pattern with cardiopulmonary risk requires immediate ECG & troponin.", true));
+            causes.add(new com.medinote.dto.EncounterDtos.PossibleCause(
+                    "Musculoskeletal Costochondritis / GERD", Math.max(25, 100 - confidence),
+                    "Non-cardiac chest wall or reflux etiology if ECG/troponin are negative.", true));
+            if (!allergyText.contains("nsaid") && !allergyText.contains("aspirin") && !condText.contains("ulcer")) {
+                meds.add(new com.medinote.dto.EncounterDtos.RecommendedMedication(
+                        "Aspirin (Chewable)", "Antiplatelet", "325 mg", "STAT (only after ER triage)", "Single dose",
+                        "Suspected ACS protocol pending physician order", true, "", false));
+            }
+            meds.add(new com.medinote.dto.EncounterDtos.RecommendedMedication(
+                    "Pantoprazole", "PPI Gastroprotective", "40 mg", "Once daily before breakfast", "7 days",
+                    "If reflux/GERD component suspected", true, "", false));
+        } else if (text.contains("fever") || text.contains("cough") || text.contains("sore throat") || text.contains("chills")) {
+            causes.add(new com.medinote.dto.EncounterDtos.PossibleCause(
+                    "Acute Viral Upper Respiratory Infection", Math.min(86, confidence),
+                    "Fever, cough, and malaise pattern consistent with viral URI.", true));
+            causes.add(new com.medinote.dto.EncounterDtos.PossibleCause(
+                    "Community-Acquired Bacterial Respiratory Infection", Math.max(28, confidence - 26),
+                    "Consider if productive sputum persists > 5 days or fever spikes > 39°C.", true));
+            causes.add(new com.medinote.dto.EncounterDtos.PossibleCause(
+                    "Seasonal Influenza / COVID-19", Math.max(22, confidence - 34),
+                    "Systemic body aches and acute fever onset warrant viral antigen/PCR check.", true));
+
+            meds.add(new com.medinote.dto.EncounterDtos.RecommendedMedication(
+                    "Paracetamol (Acetaminophen)", "Analgesic / Antipyretic", "500 mg", "Every 6–8 hours as needed", "3–5 days",
+                    "Fever & body ache relief (NSAID-free)", true, "", false));
+            if (text.contains("productive") || (encounter.getDurationDays() != null && encounter.getDurationDays() >= 4)) {
+                if (!allergyText.contains("penicillin")) {
+                    meds.add(new com.medinote.dto.EncounterDtos.RecommendedMedication(
+                            "Amoxicillin-Clavulanate", "Beta-lactam Antibiotic", "625 mg", "Twice daily after meals", "5 days",
+                            "If bacterial superinfection confirmed by doctor", true, "", false));
+                } else if (!allergyText.contains("macrolide") && !allergyText.contains("azithromycin")) {
+                    meds.add(new com.medinote.dto.EncounterDtos.RecommendedMedication(
+                            "Azithromycin", "Macrolide Antibiotic", "500 mg", "Once daily", "3–5 days",
+                            "Penicillin-safe alternative if bacterial infection confirmed", true,
+                            "Selected Azithromycin due to Penicillin allergy.", false));
+                } else {
+                    meds.add(new com.medinote.dto.EncounterDtos.RecommendedMedication(
+                            "Doxycycline", "Tetracycline Antibiotic", "100 mg", "Twice daily", "5 days",
+                            "Allergy-safe alternative if bacterial infection confirmed", true,
+                            "Selected Doxycycline due to Penicillin/Macrolide allergies.", false));
+                }
+            }
+            meds.add(new com.medinote.dto.EncounterDtos.RecommendedMedication(
+                    "Cetirizine", "2nd-Gen Antihistamine", "10 mg", "Once at bedtime", "5 days",
+                    "Nasal congestion / post-nasal drip relief", true, "", false));
+        } else if (text.contains("thirst") || text.contains("diabetes") || text.contains("fatigue") || text.contains("polyuria")) {
+            causes.add(new com.medinote.dto.EncounterDtos.PossibleCause(
+                    "Hyperglycemia / Suboptimal Glycemic Control", Math.min(88, confidence),
+                    "Polydipsia, polyuria, and afternoon fatigue suggest elevated blood glucose.", true));
+            causes.add(new com.medinote.dto.EncounterDtos.PossibleCause(
+                    "Iron / Vitamin B12 Deficiency or Thyroid Dysfunction", Math.max(24, confidence - 32),
+                    "Common secondary contributors to persistent fatigue.", true));
+            if (!condText.contains("kidney") && !condText.contains("ckd")) {
+                meds.add(new com.medinote.dto.EncounterDtos.RecommendedMedication(
+                        "Metformin SR", "Biguanide", "500 mg", "Once daily with dinner", "30 days",
+                        "First-line glycemic control pending HbA1c & doctor approval", true, "", false));
+            }
+            meds.add(new com.medinote.dto.EncounterDtos.RecommendedMedication(
+                    "Methylcobalamin (Vitamin B12)", "Neurotropic Supplement", "1500 mcg", "Once daily", "30 days",
+                    "Fatigue & metabolic support", true, "", false));
+        } else if (text.contains("stomach") || text.contains("nausea") || text.contains("gastric") || text.contains("acid")) {
+            causes.add(new com.medinote.dto.EncounterDtos.PossibleCause(
+                    "Acute Gastritis / Acid Reflux (GERD)", Math.min(85, confidence),
+                    "Epigastric discomfort and nausea pattern.", true));
+            causes.add(new com.medinote.dto.EncounterDtos.PossibleCause(
+                    "Viral Gastroenteritis", Math.max(30, confidence - 25),
+                    "Acute GI irritation; maintain oral hydration.", true));
+            meds.add(new com.medinote.dto.EncounterDtos.RecommendedMedication(
+                    "Pantoprazole", "Proton Pump Inhibitor", "40 mg", "Once daily 30 min before breakfast", "14 days",
+                    "Gastric acid suppression", true, "", false));
+            meds.add(new com.medinote.dto.EncounterDtos.RecommendedMedication(
+                    "Ondansetron", "Antiemetic", "4 mg", "Every 8 hours if nauseous", "3 days",
+                    "Nausea control", true, "", false));
+        } else {
+            causes.add(new com.medinote.dto.EncounterDtos.PossibleCause(
+                    "Acute Inflammatory / Viral Syndrome", Math.min(78, confidence),
+                    "Symptom cluster aligns with self-limited systemic or localized inflammation.", true));
+            causes.add(new com.medinote.dto.EncounterDtos.PossibleCause(
+                    "Stress / Dehydration / Nutritional Fatigue", Math.max(28, 95 - confidence),
+                    "Secondary differential if fever and focal signs are absent.", true));
+            meds.add(new com.medinote.dto.EncounterDtos.RecommendedMedication(
+                    "Paracetamol (Acetaminophen)", "Analgesic / Antipyretic", "500 mg", "As needed (max 3g/day)", "3 days",
+                    "Safe symptomatic relief avoiding NSAIDs", true, "", false));
+        }
+
+        List<com.medinote.dto.EncounterDtos.FollowUpQuestion> questions = List.of();
+        if (confidence < 75 && !hasFollowUp) {
+            questions = List.of(
+                    new com.medinote.dto.EncounterDtos.FollowUpQuestion(
+                            "progression",
+                            "How have your symptoms changed over the last 24 hours?",
+                            List.of("Getting worse", "Staying the same", "Slowly improving")
+                    ),
+                    new com.medinote.dto.EncounterDtos.FollowUpQuestion(
+                            "severity_impact",
+                            "How much is this affecting your daily activity or sleep?",
+                            List.of("Mild (manageable)", "Moderate (hard to focus/sleep)", "Severe (unable to rest)")
+                    ),
+                    new com.medinote.dto.EncounterDtos.FollowUpQuestion(
+                            "red_flag_screen",
+                            "Are you experiencing any breathing difficulty, dizziness, or inability to keep fluids down?",
+                            List.of("No", "Mild dizziness only", "Yes — breathing/fluid issue")
+                    )
+            );
+        }
+
+        return new ClinicalAssessmentResult(confidence, causes, questions, meds);
+    }
+
+    @Override
     public String summarizeLabReport(String rawText, List<BiomarkerResult> biomarkers) {
         if (biomarkers.isEmpty()) {
             return "Lab document processed. No structured numeric biomarkers matched standard templates; full text indexed for clinical RAG search.";

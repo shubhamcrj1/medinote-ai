@@ -5,9 +5,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.medinote.ai.AiProvider;
 import com.medinote.ai.AiProviderRouter;
 import com.medinote.domain.*;
-import com.medinote.dto.EncounterDtos.CreateEncounterRequest;
-import com.medinote.dto.EncounterDtos.EncounterResponse;
-import com.medinote.dto.EncounterDtos.UpdateSoapRequest;
+import com.medinote.dto.EncounterDtos.*;
 import com.medinote.dto.LabDtos.BiomarkerResult;
 import com.medinote.rag.HybridRagService;
 import com.medinote.repository.ClinicalEncounterRepository;
@@ -18,9 +16,12 @@ import org.springframework.security.access.AccessDeniedException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.time.Instant;
+import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
+import java.util.Map;
 
 @Service
 public class EncounterService {
@@ -67,6 +68,13 @@ public class EncounterService {
         encounter.setTemperatureC(req.temperatureC());
         encounter.setSpo2(req.spo2());
 
+        List<String> symptomTags = req.symptomTags() != null ? req.symptomTags() : List.of();
+        List<String> allergies = req.allergies() != null ? req.allergies() : List.of();
+        List<String> existingConditions = req.existingConditions() != null ? req.existingConditions() : List.of();
+        encounter.setSymptomTagsJson(writeJson(symptomTags));
+        encounter.setAllergiesJson(writeJson(allergies));
+        encounter.setExistingConditionsJson(writeJson(existingConditions));
+
         var triage = triageRuleEngine.evaluate(encounter);
         encounter.setTriageLevel(triage.level());
         encounter.setTriageReasons(String.join(" | ", triage.reasons()));
@@ -74,6 +82,10 @@ public class EncounterService {
         List<BiomarkerResult> recentLabs = loadRecentPatientBiomarkers(patient.getId());
         AiProvider provider = aiProviderRouter.resolve();
         AiProvider.SoapResult soap = provider.generateSoapNote(encounter, recentLabs);
+        AiProvider.ClinicalAssessmentResult assessment = provider.assessClinicalCase(
+                encounter, recentLabs, symptomTags, allergies, existingConditions, Map.of());
+        List<RecommendedMedication> checkedMeds = clinicalSafetyService.checkMedicationAllergies(
+                assessment.recommendedMeds(), allergies, existingConditions);
 
         encounter.setSoapSubjective(soap.subjective());
         encounter.setSoapObjective(soap.objective());
@@ -81,12 +93,23 @@ public class EncounterService {
         encounter.setSoapPlan(soap.plan());
         encounter.setPatientFriendlySummary(soap.patientFriendlySummary());
         encounter.setAiProviderUsed(provider.getProviderName());
+        encounter.setConfidenceScore(assessment.confidenceScore());
+        encounter.setPreliminaryCausesJson(writeJson(assessment.possibleCauses()));
+        encounter.setFollowUpQuestionsJson(writeJson(assessment.followUpQuestions()));
+        encounter.setRecommendedMedsJson(writeJson(checkedMeds));
+        encounter.setReviewSlaDeadline(Instant.now().plus(24, ChronoUnit.HOURS));
+        encounter.setDoctorApprovalStatus(
+                assessment.followUpQuestions() == null || assessment.followUpQuestions().isEmpty()
+                        ? "PENDING_DOCTOR_APPROVAL"
+                        : "NEEDS_MORE_INFO"
+        );
         encounter.setStatus(EncounterStatus.READY);
 
         encounter = encounterRepository.save(encounter);
 
         String ragText = "Chief Complaint: " + encounter.getChiefComplaint()
                 + "\nSymptoms: " + encounter.getSymptomsDetail()
+                + "\nAllergies: " + String.join(", ", allergies)
                 + "\nTriage: " + encounter.getTriageLevel() + " (" + encounter.getTriageReasons() + ")"
                 + "\nSOAP Assessment: " + encounter.getSoapAssessment()
                 + "\nSOAP Plan: " + encounter.getSoapPlan();
@@ -99,7 +122,7 @@ public class EncounterService {
         );
 
         auditService.log(patient, "ENCOUNTER_CREATED", "ENCOUNTER", String.valueOf(encounter.getId()),
-                "Triage=" + encounter.getTriageLevel());
+                "Triage=" + encounter.getTriageLevel() + ", Confidence=" + encounter.getConfidenceScore());
         return toResponse(encounter);
     }
 
@@ -141,6 +164,77 @@ public class EncounterService {
         return toResponse(encounter);
     }
 
+    @Transactional
+    public EncounterResponse submitFollowUp(User currentUser, Long id, FollowUpAnswersRequest req) {
+        ClinicalEncounter encounter = encounterRepository.findById(id)
+                .orElseThrow(() -> new IllegalArgumentException("Encounter not found: " + id));
+        if (currentUser.getRole() == Role.PATIENT && !encounter.getPatient().getId().equals(currentUser.getId())) {
+            throw new AccessDeniedException("Cannot update another patient's encounter");
+        }
+        List<String> symptomTags = readJson(encounter.getSymptomTagsJson(), new TypeReference<>() {}, List.of());
+        List<String> allergies = readJson(encounter.getAllergiesJson(), new TypeReference<>() {}, List.of());
+        List<String> conditions = readJson(encounter.getExistingConditionsJson(), new TypeReference<>() {}, List.of());
+        List<BiomarkerResult> recentLabs = loadRecentPatientBiomarkers(encounter.getPatient().getId());
+
+        AiProvider provider = aiProviderRouter.resolve();
+        AiProvider.ClinicalAssessmentResult assessment = provider.assessClinicalCase(
+                encounter, recentLabs, symptomTags, allergies, conditions, req.answers());
+        List<RecommendedMedication> checkedMeds = clinicalSafetyService.checkMedicationAllergies(
+                assessment.recommendedMeds(), allergies, conditions);
+
+        encounter.setFollowUpAnswersJson(writeJson(req.answers()));
+        encounter.setConfidenceScore(assessment.confidenceScore());
+        encounter.setPreliminaryCausesJson(writeJson(assessment.possibleCauses()));
+        encounter.setFollowUpQuestionsJson(writeJson(List.of()));
+        encounter.setRecommendedMedsJson(writeJson(checkedMeds));
+        encounter.setDoctorApprovalStatus("PENDING_DOCTOR_APPROVAL");
+        encounter = encounterRepository.save(encounter);
+
+        auditService.log(currentUser, "FOLLOWUP_SUBMITTED", "ENCOUNTER", String.valueOf(id),
+                "RefinedConfidence=" + assessment.confidenceScore());
+        return toResponse(encounter);
+    }
+
+    @Transactional
+    public EncounterResponse approveAssessment(User doctor, Long id, DoctorApprovalRequest req) {
+        ClinicalEncounter encounter = encounterRepository.findById(id)
+                .orElseThrow(() -> new IllegalArgumentException("Encounter not found: " + id));
+        encounter.setAssignedDoctor(doctor);
+        if (req.soapSubjective() != null && !req.soapSubjective().isBlank()) encounter.setSoapSubjective(req.soapSubjective());
+        if (req.soapObjective() != null && !req.soapObjective().isBlank()) encounter.setSoapObjective(req.soapObjective());
+        if (req.soapAssessment() != null && !req.soapAssessment().isBlank()) encounter.setSoapAssessment(req.soapAssessment());
+        if (req.soapPlan() != null && !req.soapPlan().isBlank()) encounter.setSoapPlan(req.soapPlan());
+        if (req.doctorNotes() != null) encounter.setDoctorNotes(req.doctorNotes());
+
+        List<String> allergies = readJson(encounter.getAllergiesJson(), new TypeReference<>() {}, List.of());
+        List<String> conditions = readJson(encounter.getExistingConditionsJson(), new TypeReference<>() {}, List.of());
+        List<RecommendedMedication> baseMeds = req.approvedMeds() != null
+                ? req.approvedMeds()
+                : readJson(encounter.getRecommendedMedsJson(), new TypeReference<List<RecommendedMedication>>() {}, List.of());
+        List<RecommendedMedication> verifiedMeds = clinicalSafetyService.checkMedicationAllergies(baseMeds, allergies, conditions)
+                .stream()
+                .map(m -> new RecommendedMedication(
+                        m.drugName(), m.drugClass(), m.dosage(), m.frequency(),
+                        m.duration(), m.indication(), m.allergySafe(), m.allergyConflictNote(), true))
+                .toList();
+
+        List<PossibleCause> causes = readJson(encounter.getPreliminaryCausesJson(), new TypeReference<List<PossibleCause>>() {}, List.of())
+                .stream()
+                .map(c -> new PossibleCause(c.condition(), c.confidencePct(), c.reasoning(), false))
+                .toList();
+
+        encounter.setRecommendedMedsJson(writeJson(verifiedMeds));
+        encounter.setPreliminaryCausesJson(writeJson(causes));
+        encounter.setDoctorApprovalStatus(req.modified() ? "MODIFIED_BY_DOCTOR" : "APPROVED");
+        encounter.setDoctorApprovedAt(Instant.now());
+        encounter.setStatus(EncounterStatus.REVIEWED);
+        encounter = encounterRepository.save(encounter);
+
+        auditService.log(doctor, "ASSESSMENT_APPROVED", "ENCOUNTER", String.valueOf(id),
+                "ApprovalStatus=" + encounter.getDoctorApprovalStatus() + ", Meds=" + verifiedMeds.size());
+        return toResponse(encounter);
+    }
+
     private List<BiomarkerResult> loadRecentPatientBiomarkers(Long patientId) {
         List<BiomarkerResult> results = new ArrayList<>();
         List<LabDocument> docs = labDocumentRepository.findByPatientIdOrderByCreatedAtDesc(patientId);
@@ -152,6 +246,23 @@ public class EncounterService {
             }
         }
         return results;
+    }
+
+    private String writeJson(Object value) {
+        try {
+            return objectMapper.writeValueAsString(value);
+        } catch (Exception e) {
+            return "[]";
+        }
+    }
+
+    private <T> T readJson(String raw, TypeReference<T> ref, T fallback) {
+        if (raw == null || raw.isBlank()) return fallback;
+        try {
+            return objectMapper.readValue(raw, ref);
+        } catch (Exception e) {
+            return fallback;
+        }
     }
 
     public EncounterResponse toResponse(ClinicalEncounter e) {
@@ -190,6 +301,17 @@ public class EncounterService {
                 e.getPatientFriendlySummary(),
                 e.getDoctorNotes(),
                 e.getAiProviderUsed(),
+                readJson(e.getSymptomTagsJson(), new TypeReference<>() {}, List.of()),
+                readJson(e.getAllergiesJson(), new TypeReference<>() {}, List.of()),
+                readJson(e.getExistingConditionsJson(), new TypeReference<>() {}, List.of()),
+                e.getConfidenceScore(),
+                e.getDoctorApprovalStatus(),
+                e.getReviewSlaDeadline(),
+                e.getDoctorApprovedAt(),
+                readJson(e.getPreliminaryCausesJson(), new TypeReference<>() {}, List.of()),
+                readJson(e.getFollowUpQuestionsJson(), new TypeReference<>() {}, List.of()),
+                readJson(e.getFollowUpAnswersJson(), new TypeReference<>() {}, Map.of()),
+                readJson(e.getRecommendedMedsJson(), new TypeReference<>() {}, List.of()),
                 e.getVersion(),
                 e.getCreatedAt(),
                 e.getUpdatedAt()
