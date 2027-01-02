@@ -90,18 +90,19 @@ public class BiomarkerExtractor {
                 double value = Double.parseDouble(matcher.group(1));
                 if (value <= 0) continue;
 
-                // Inspect trailing window on the same line/row for report-provided reference range
+                // Inspect same-line trailing window first for report-provided reference range
                 int windowStart = matcher.end();
                 int windowEnd = Math.min(text.length(), windowStart + 90);
                 String trailing = text.substring(windowStart, windowEnd);
                 int nl = trailing.indexOf('\n');
-                if (nl > 0 && nl < 40) {
-                    // Keep up to two lines in case Bio Ref. Interval wraps
-                    int nl2 = trailing.indexOf('\n', nl + 1);
-                    if (nl2 > 0) trailing = trailing.substring(0, nl2);
-                }
+                String sameLine = nl >= 0 ? trailing.substring(0, nl) : trailing;
 
-                ParsedRange reportRange = parseReportRange(trailing, value);
+                ParsedRange reportRange = parseReportRange(sameLine, value);
+                if (reportRange == null && nl >= 0 && nl < 40) {
+                    int nl2 = trailing.indexOf('\n', nl + 1);
+                    String twoLines = nl2 > 0 ? trailing.substring(0, nl2) : trailing;
+                    reportRange = parseReportRange(twoLines, value);
+                }
                 if (reportRange != null) {
                     String status = classifyWithBounds(value, reportRange.min(), reportRange.max(),
                             rule.criticalLow(), rule.criticalHigh());

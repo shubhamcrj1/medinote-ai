@@ -123,13 +123,13 @@ public class LabProcessingWorker {
                                 cleanRef
                         );
                     }
-                    merged.put(classified.name().toLowerCase(Locale.ROOT), classified);
+                    merged.put(canonicalKey(classified.name()), classified);
                 }
             }
 
             // 2. Deterministic regex pass on effectiveText to catch any remaining markers with report-range-first logic
             for (BiomarkerResult regexMatch : biomarkerExtractor.extract(effectiveText)) {
-                merged.putIfAbsent(regexMatch.name().toLowerCase(Locale.ROOT), regexMatch);
+                merged.putIfAbsent(canonicalKey(regexMatch.name()), regexMatch);
             }
 
             if (parser.isImage(fileName, contentType) && merged.isEmpty() && (effectiveText == null || effectiveText.isBlank())) {
@@ -179,5 +179,23 @@ public class LabProcessingWorker {
                 || norm.equals("pending") || norm.equals("not reported")
                 || norm.equals("not available") || norm.equals("recorded")
                 || norm.equals("blank");
+    }
+
+    private String canonicalKey(String name) {
+        if (name == null) return "";
+        String lower = name.toLowerCase(Locale.ROOT);
+        if (lower.contains("citrullinated") || lower.contains("anti-ccp") || lower.contains("a ccp")) {
+            return "anticcp";
+        }
+        if (lower.contains("vitamin b12") || lower.contains("vit b12")) {
+            return "vitaminb12";
+        }
+        if (lower.contains("glucose")) {
+            return "glucose";
+        }
+        if (lower.contains("hemoglobin") || lower.equals("hb") || lower.equals("hgb")) {
+            return "hemoglobin";
+        }
+        return lower.replaceAll("\\([^)]*\\)", "").replaceAll("[^a-z0-9]", "");
     }
 }
