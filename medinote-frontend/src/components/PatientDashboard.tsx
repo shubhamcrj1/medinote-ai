@@ -384,8 +384,13 @@ export function PatientDashboard({ token }: { token: string }) {
           >
             <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-slate-100">
               <div>
-                <h2 className="font-bold text-slate-900 text-base">Symptom &amp; Allergy Input</h2>
-                <p className="text-[11px] text-slate-500">Tap suggestions or type your own</p>
+                <div className="flex items-center gap-2">
+                  <span className="px-2 py-0.5 rounded-md bg-teal-600 text-white text-[10px] font-bold uppercase tracking-wider">
+                    Input
+                  </span>
+                  <h2 className="font-bold text-slate-900 text-base">Symptom &amp; Allergy Intake</h2>
+                </div>
+                <p className="text-[11px] text-slate-500 mt-0.5">Tap suggestions or type your own</p>
               </div>
               <div className="flex flex-wrap gap-1.5">
                 {DEMO_SCENARIOS.map((s) => (

@@ -362,7 +362,10 @@ export function DoctorDashboard({ token }: { token: string }) {
               {/* SUB-TAB 1: DIFFERENTIAL & RX APPROVAL */}
               {activeTab === 'rx' && (
                 <div className="bg-white border border-slate-200/80 rounded-3xl p-5 sm:p-6 shadow-xs space-y-5">
-                  <div className="p-3 rounded-2xl bg-rose-50/70 border border-rose-200 text-xs flex flex-wrap gap-3">
+                  <div className="p-3 rounded-2xl bg-rose-50/70 border border-rose-200 text-xs flex flex-wrap items-center gap-3">
+                    <span className="px-2 py-0.5 rounded bg-slate-900 text-white text-[10px] font-bold uppercase">
+                      Patient Input
+                    </span>
                     <span className="font-bold text-rose-900">
                       Allergies: {selected.allergies?.length ? selected.allergies.join(', ') : 'None Reported'}
                     </span>
@@ -374,25 +377,38 @@ export function DoctorDashboard({ token }: { token: string }) {
                   </div>
 
                   {selected.preliminaryCauses && selected.preliminaryCauses.length > 0 && (
-                    <div className="grid sm:grid-cols-2 gap-2.5">
-                      {selected.preliminaryCauses.map((c, idx) => (
-                        <div key={idx} className="rounded-2xl border border-slate-200/80 bg-slate-50/60 p-3 text-xs space-y-1">
-                          <div className="flex justify-between font-bold text-slate-900">
-                            <span>{c.condition}</span>
-                            <span className="text-teal-700">{c.confidencePct}%</span>
+                    <div className="space-y-2">
+                      <div className="flex items-center gap-2">
+                        <span className="px-2 py-0.5 rounded bg-teal-600 text-white text-[10px] font-bold uppercase">
+                          AI Output
+                        </span>
+                        <span className="text-xs font-bold text-slate-700">Preliminary Causes</span>
+                      </div>
+                      <div className="grid sm:grid-cols-2 gap-2.5">
+                        {selected.preliminaryCauses.map((c, idx) => (
+                          <div key={idx} className="rounded-2xl border border-slate-200/80 bg-slate-50/60 p-3 text-xs space-y-1">
+                            <div className="flex justify-between font-bold text-slate-900">
+                              <span>{c.condition}</span>
+                              <span className="text-teal-700">{c.confidencePct}%</span>
+                            </div>
+                            <p className="text-[11px] text-slate-600">{c.reasoning}</p>
                           </div>
-                          <p className="text-[11px] text-slate-600">{c.reasoning}</p>
-                        </div>
-                      ))}
+                        ))}
+                      </div>
                     </div>
                   )}
 
                   {/* Meds: Formulary Dropdown + Custom Typed Input */}
-                  <div className="space-y-3">
+                  <div className="space-y-3 pt-2 border-t border-slate-100">
                     <div className="flex flex-wrap items-center justify-between gap-2">
-                      <span className="text-xs font-bold text-slate-800">
-                        Prescription ({medDrafts.length})
-                      </span>
+                      <div className="flex items-center gap-2">
+                        <span className="px-2 py-0.5 rounded bg-indigo-600 text-white text-[10px] font-bold uppercase">
+                          Clinician Input
+                        </span>
+                        <span className="text-xs font-bold text-slate-800">
+                          Prescription ({medDrafts.length})
+                        </span>
+                      </div>
                       <select
                         value=""
                         onChange={(e) => {

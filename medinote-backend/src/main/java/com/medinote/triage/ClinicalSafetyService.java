@@ -34,22 +34,44 @@ public class ClinicalSafetyService {
                     "Low Oxygen Saturation (SpO2 " + spo2 + "%)",
                     "Immediate oxygen therapy assessment and arterial blood gas evaluation recommended."));
         }
+        if (systolicBp != null && systolicBp < 90) {
+            alerts.add(new SafetyAlert("CRITICAL", "HYPOTENSION",
+                    "Hypotension / Shock Risk (SBP " + systolicBp + " mmHg)",
+                    "Evaluate perfusion immediately; initiate IV fluid resuscitation and sepsis workup."));
+        }
         if (systolicBp != null && systolicBp >= 180) {
             alerts.add(new SafetyAlert("CRITICAL", "HYPERTENSIVE_CRISIS",
                     "Severe Hypertension (SBP " + systolicBp + " mmHg)",
                     "Screen for end-organ damage (vision, chest pain, neuro deficits) and initiate urgent BP protocol."));
+        }
+        if (heartRate != null && heartRate < 45) {
+            alerts.add(new SafetyAlert("CRITICAL", "BRADYCARDIA",
+                    "Severe Bradycardia (HR " + heartRate + " bpm)",
+                    "Obtain urgent 12-lead ECG and assess for heart block or medication toxicity."));
         }
         if (heartRate != null && heartRate >= 125) {
             alerts.add(new SafetyAlert("HIGH", "TACHYCARDIA",
                     "Elevated Heart Rate (" + heartRate + " bpm)",
                     "Obtain 12-lead ECG and rule out sepsis, arrhythmia, dehydration, or PE."));
         }
+        if (temperatureC != null && temperatureC < 35.5) {
+            alerts.add(new SafetyAlert("CRITICAL", "HYPOTHERMIA",
+                    "Hypothermia (" + temperatureC + "°C)",
+                    "Active rewarming and rule out severe sepsis or metabolic causes."));
+        }
         if (temperatureC != null && temperatureC >= 39.2) {
             alerts.add(new SafetyAlert("HIGH", "HIGH_FEVER",
                     "High-Grade Fever (" + temperatureC + "°C)",
                     "Assess source of infection, hydrate, and consider blood cultures before empiric antibiotics."));
         }
-        if (text.contains("chest pain") || text.contains("shortness of breath") || text.contains("radiating")) {
+        if (temperatureC != null && (temperatureC >= 38.3 || temperatureC < 36.0)
+                && heartRate != null && heartRate >= 100
+                && systolicBp != null && systolicBp <= 100) {
+            alerts.add(new SafetyAlert("CRITICAL", "SEPSIS_SCREEN",
+                    "Possible Sepsis Pattern (Temp + Tachycardia + Low BP)",
+                    "Urgent sepsis bundle evaluation: lactate, blood cultures, and immediate physician exam."));
+        }
+        if (text.contains("chest pain") || text.contains("chest tightness") || text.contains("shortness of breath") || text.contains("radiating")) {
             alerts.add(new SafetyAlert("CRITICAL", "CARDIOPULMONARY",
                     "Red-Flag Cardiopulmonary Symptom Pattern",
                     "Do not rely solely on AI note — prioritize immediate ECG, troponin panel, and physician exam."));
