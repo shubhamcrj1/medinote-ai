@@ -30,6 +30,12 @@ async function request<T>(
     headers,
   });
 
+  if (res.status === 401) {
+    localStorage.removeItem('medinote_user');
+    window.dispatchEvent(new Event('medinote:unauthorized'));
+    throw new Error('Session expired — please sign in again.');
+  }
+
   if (!res.ok) {
     const err = await res.json().catch(() => ({}));
     throw new Error(err.detail || err.message || `Request failed (${res.status})`);
@@ -39,6 +45,8 @@ async function request<T>(
 
 export const api = {
   health: () => request<{ status: string; activeAiProvider: string }>('/system/health'),
+
+  me: (token: string) => request<AuthUser>('/auth/me', {}, token),
 
   login: (email: string, password: string) =>
     request<AuthUser>('/auth/login', {

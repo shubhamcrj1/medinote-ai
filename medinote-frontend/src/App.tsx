@@ -23,8 +23,13 @@ export default function App() {
       window.history.replaceState({}, '', window.location.pathname);
       return oauthUser;
     }
-    const raw = localStorage.getItem('medinote_user');
-    return raw ? JSON.parse(raw) : null;
+    try {
+      const raw = localStorage.getItem('medinote_user');
+      return raw ? JSON.parse(raw) : null;
+    } catch {
+      localStorage.removeItem('medinote_user');
+      return null;
+    }
   });
   const [activeProvider, setActiveProvider] = useState('mock-clinical-engine');
 
@@ -33,7 +38,17 @@ export default function App() {
       .health()
       .then((res) => setActiveProvider(res.activeAiProvider))
       .catch(() => {});
+
+    const handleUnauthorized = () => setUser(null);
+    window.addEventListener('medinote:unauthorized', handleUnauthorized);
+    return () => window.removeEventListener('medinote:unauthorized', handleUnauthorized);
   }, []);
+
+  useEffect(() => {
+    if (user?.token) {
+      api.me(user.token).catch(() => {});
+    }
+  }, [user?.token]);
 
   const handleLogin = (authUser: AuthUser) => {
     localStorage.setItem('medinote_user', JSON.stringify(authUser));
