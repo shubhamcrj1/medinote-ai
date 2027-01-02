@@ -84,6 +84,7 @@ public class BiomarkerExtractor {
         if (text == null || text.isBlank()) {
             return results;
         }
+        text = text.replace('\u00a0', ' ');
         for (BiomarkerRule rule : RULES) {
             Matcher matcher = rule.pattern().matcher(text);
             if (matcher.find()) {
@@ -98,7 +99,8 @@ public class BiomarkerExtractor {
                 String sameLine = nl >= 0 ? trailing.substring(0, nl) : trailing;
 
                 ParsedRange reportRange = parseReportRange(sameLine, value);
-                if (reportRange == null && nl >= 0 && nl < 40) {
+                boolean sameLineHasUnitOrComp = sameLine.matches("(?i).*(?:<|>|upto|up\\s*to|/ml|/dl|/l|iu/|ng/|pg/|mg/|%).*");
+                if (reportRange == null && !sameLineHasUnitOrComp && nl >= 0 && nl < 40) {
                     int nl2 = trailing.indexOf('\n', nl + 1);
                     String twoLines = nl2 > 0 ? trailing.substring(0, nl2) : trailing;
                     reportRange = parseReportRange(twoLines, value);
