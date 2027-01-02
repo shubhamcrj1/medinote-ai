@@ -356,35 +356,6 @@ export function PatientDashboard({ token }: { token: string }) {
     }
   };
 
-  const uploadSamplePair = async () => {
-    const f1 = new File(
-      [
-        `CBC & Metabolic Panel\nHbA1c: 7.4 %\nFasting Glucose: 152 mg/dL\nHemoglobin: 11.2 g/dL\nWBC: 11.8 x10^3/uL\n`,
-      ],
-      'CBC_Metabolic_Baseline.txt',
-      { type: 'text/plain' }
-    );
-    const f2 = new File(
-      [
-        `Lipid & Thyroid Panel\nLDL Cholesterol: 158 mg/dL\nHDL Cholesterol: 38 mg/dL\nTSH: 5.6 mIU/L\nVitamin D: 18 ng/mL\n`,
-      ],
-      'Lipid_Thyroid_Panel.txt',
-      { type: 'text/plain' }
-    );
-    setUploading(true);
-    setLabProgressPct(15);
-    setMessage('');
-    setError('');
-    try {
-      await api.uploadLabsBatch(token, [f1, f2]);
-      setLabProgressPct(30);
-      await loadAll();
-      await waitForLabCompletion();
-    } finally {
-      setTimeout(() => setUploading(false), 300);
-    }
-  };
-
   const allParsedBiomarkers: BiomarkerResult[] = (() => {
     const map = new Map<string, BiomarkerResult>();
     for (const doc of labs) {
@@ -565,14 +536,6 @@ export function PatientDashboard({ token }: { token: string }) {
                   disabled={uploading || submitting}
                   className="text-xs text-slate-500 file:mr-2.5 file:py-2 file:px-3.5 file:rounded-xl file:border-0 file:text-xs file:font-semibold file:bg-teal-600 file:text-white hover:file:bg-teal-700 cursor-pointer"
                 />
-                <button
-                  type="button"
-                  onClick={uploadSamplePair}
-                  disabled={uploading || submitting}
-                  className="px-3 py-2 rounded-xl border border-slate-200 bg-slate-50 hover:bg-teal-50 text-[11px] font-semibold text-slate-700 cursor-pointer"
-                >
-                  + 2 Sample Panels
-                </button>
               </div>
             </div>
 
@@ -604,25 +567,25 @@ export function PatientDashboard({ token }: { token: string }) {
             onSubmit={submitIntake}
             className="lg:col-span-7 bg-white border border-slate-200/80 rounded-3xl p-5 sm:p-6 space-y-5 shadow-xs"
           >
-            <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-slate-100">
-              <div>
-                <div className="flex items-center gap-2">
-                  <span className="px-2 py-0.5 rounded-md bg-teal-600 text-white text-[10px] font-bold uppercase tracking-wider">
-                    Input
-                  </span>
-                  <h2 className="font-bold text-slate-900 text-base">Symptom &amp; Allergy Intake</h2>
+            <div className="space-y-3 pb-4 border-b border-slate-100">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h2 className="font-bold text-slate-900 text-lg">Health Check-In</h2>
+                  <p className="text-xs text-slate-500 mt-0.5">
+                    Tap any suggestion below or type in your own words
+                  </p>
                 </div>
-                <p className="text-[11px] text-slate-500 mt-0.5">Tap suggestions or type your own</p>
               </div>
-              <div className="flex flex-wrap gap-1.5">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="text-xs font-semibold text-slate-500 mr-1">Try an example:</span>
                 {DEMO_SCENARIOS.map((s) => (
                   <button
                     key={s.label}
                     type="button"
                     onClick={() => applyScenario(s)}
-                    className="px-2.5 py-1 rounded-full bg-slate-50 hover:bg-teal-50 border border-slate-200 text-[11px] font-medium text-slate-700 cursor-pointer"
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-teal-50/70 hover:bg-teal-100/80 border border-teal-200/80 text-xs font-semibold text-teal-800 cursor-pointer transition"
                   >
-                    <Sparkles className="w-3 h-3 inline mr-1 text-teal-600" />
+                    <Sparkles className="w-3.5 h-3.5 text-teal-600 shrink-0" />
                     {s.label}
                   </button>
                 ))}
@@ -630,46 +593,54 @@ export function PatientDashboard({ token }: { token: string }) {
             </div>
 
             {liveWarnings.length > 0 && (
-              <div className="p-3 rounded-2xl bg-rose-50 border border-rose-200 text-rose-800 text-xs flex items-center gap-2">
+              <div className="p-3.5 rounded-2xl bg-rose-50 border border-rose-200 text-rose-800 text-xs sm:text-sm flex items-center gap-2.5">
                 <AlertTriangle className="w-4 h-4 text-rose-600 shrink-0" />
                 <span>
-                  <strong>Red-Flag Vitals:</strong> {liveWarnings.join(' · ')}
+                  <strong>Urgent Vitals Detected:</strong> {liveWarnings.join(' · ')}
                 </span>
               </div>
             )}
 
-            {/* 1. Primary Concern: Simultaneous Typed Input + 1-Tap Chips */}
-            <div className="space-y-2">
-              <label className="block text-xs font-bold text-slate-700">1. Primary Concern</label>
+            {/* 1. Primary Concern: Simultaneous Typed Input + Tactile Suggestion Cards */}
+            <div className="space-y-2.5">
+              <label className="block text-sm font-bold text-slate-800">
+                1. What brings you in today?
+              </label>
               <input
                 required
                 value={complaint}
                 onChange={(e) => setComplaint(e.target.value)}
-                placeholder="Type your main symptom or pick below..."
-                className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 text-sm focus:outline-none focus:ring-2 focus:ring-teal-500/20 focus:border-teal-500"
+                placeholder="Describe your main concern or pick a common reason below..."
+                className="w-full px-4 py-3 rounded-xl border border-slate-200 bg-slate-50/40 focus:bg-white text-sm focus:outline-none focus:ring-2 focus:ring-teal-500/20 focus:border-teal-500 transition"
               />
-              <div className="flex flex-wrap gap-1.5">
-                {COMPLAINT_SUGGESTIONS.map((opt) => (
-                  <button
-                    key={opt}
-                    type="button"
-                    onClick={() => setComplaint(opt)}
-                    className={`px-2.5 py-1 rounded-full text-[11px] font-medium border cursor-pointer transition ${
-                      complaint === opt
-                        ? 'bg-teal-600 border-teal-600 text-white'
-                        : 'bg-slate-50 border-slate-200 text-slate-600 hover:bg-slate-100'
-                    }`}
-                  >
-                    {opt}
-                  </button>
-                ))}
+              <div className="grid sm:grid-cols-2 gap-2 pt-0.5">
+                {COMPLAINT_SUGGESTIONS.map((opt) => {
+                  const active = complaint === opt;
+                  return (
+                    <button
+                      key={opt}
+                      type="button"
+                      onClick={() => setComplaint(opt)}
+                      className={`flex items-center justify-between gap-2 px-3.5 py-2.5 rounded-xl text-left text-xs sm:text-sm font-medium border cursor-pointer transition ${
+                        active
+                          ? 'bg-teal-600 border-teal-600 text-white shadow-xs'
+                          : 'bg-slate-50/80 border-slate-200/90 text-slate-700 hover:bg-teal-50/60 hover:border-teal-300'
+                      }`}
+                    >
+                      <span className="truncate">{opt}</span>
+                      {active && <CheckCircle2 className="w-4 h-4 shrink-0 text-white" />}
+                    </button>
+                  );
+                })}
               </div>
             </div>
 
-            {/* 2. Associated Symptoms: 1-Tap Chips + Custom Typed Input */}
-            <div className="space-y-2">
-              <label className="block text-xs font-bold text-slate-700">2. Associated Symptoms</label>
-              <div className="flex flex-wrap gap-1.5">
+            {/* 2. Associated Symptoms: Larger 1-Tap Chips + Custom Typed Input */}
+            <div className="space-y-2.5">
+              <label className="block text-sm font-bold text-slate-800">
+                2. Any other symptoms?
+              </label>
+              <div className="flex flex-wrap gap-2">
                 {Array.from(new Set([...SYMPTOM_CHIPS, ...symptomTags])).map((sym) => {
                   const active = symptomTags.includes(sym);
                   return (
@@ -677,18 +648,19 @@ export function PatientDashboard({ token }: { token: string }) {
                       key={sym}
                       type="button"
                       onClick={() => toggleItem(symptomTags, setSymptomTags, sym)}
-                      className={`px-2.5 py-1 rounded-full text-[11px] font-medium border cursor-pointer transition ${
+                      className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs sm:text-sm font-medium border cursor-pointer transition ${
                         active
-                          ? 'bg-teal-600 border-teal-600 text-white'
-                          : 'bg-slate-50 border-slate-200 text-slate-600 hover:bg-slate-100'
+                          ? 'bg-teal-600 border-teal-600 text-white shadow-xs'
+                          : 'bg-slate-50/80 border-slate-200 text-slate-700 hover:bg-slate-100'
                       }`}
                     >
+                      {active ? <CheckCircle2 className="w-3.5 h-3.5 shrink-0" /> : <Plus className="w-3.5 h-3.5 text-slate-400 shrink-0" />}
                       {sym}
                     </button>
                   );
                 })}
               </div>
-              <div className="flex gap-2">
+              <div className="flex gap-2 pt-0.5">
                 <input
                   value={customSymptom}
                   onChange={(e) => setCustomSymptom(e.target.value)}
@@ -699,25 +671,27 @@ export function PatientDashboard({ token }: { token: string }) {
                     }
                   }}
                   placeholder="Type another symptom & press Add..."
-                  className="flex-1 px-3 py-1.5 rounded-xl border border-slate-200 text-xs"
+                  className="flex-1 px-3.5 py-2 rounded-xl border border-slate-200 text-xs sm:text-sm"
                 />
                 <button
                   type="button"
                   onClick={() =>
                     addCustomTag(customSymptom, setCustomSymptom, symptomTags, setSymptomTags)
                   }
-                  className="px-3 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-xs font-semibold text-slate-700 cursor-pointer inline-flex items-center gap-1"
+                  className="px-4 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-xs font-semibold text-white cursor-pointer inline-flex items-center gap-1.5 transition"
                 >
                   <Plus className="w-3.5 h-3.5" /> Add
                 </button>
               </div>
             </div>
 
-            {/* 3. Allergies & Conditions: 1-Tap + Custom Typed Input */}
+            {/* 3. Allergies & Conditions: Clear Cards + Comfortable Chips */}
             <div className="grid sm:grid-cols-2 gap-4">
-              <div className="p-3.5 rounded-2xl bg-rose-50/50 border border-rose-200/70 space-y-2">
-                <label className="block text-xs font-bold text-rose-900">3. Medicine Allergies</label>
-                <div className="flex flex-wrap gap-1.5">
+              <div className="p-4 rounded-2xl bg-rose-50/50 border border-rose-200/80 space-y-2.5">
+                <label className="block text-xs sm:text-sm font-bold text-rose-900">
+                  3. Medicine Allergies
+                </label>
+                <div className="flex flex-wrap gap-2">
                   {Array.from(new Set([...ALLERGY_CHIPS, ...allergies])).map((a) => {
                     const active = allergies.includes(a);
                     return (
@@ -725,10 +699,10 @@ export function PatientDashboard({ token }: { token: string }) {
                         key={a}
                         type="button"
                         onClick={() => toggleItem(allergies, setAllergies, a)}
-                        className={`px-2 py-0.5 rounded-full text-[11px] font-medium border cursor-pointer ${
+                        className={`px-3 py-1.5 rounded-xl text-xs font-medium border cursor-pointer transition ${
                           active
-                            ? 'bg-rose-600 border-rose-600 text-white'
-                            : 'bg-white border-rose-200 text-rose-900'
+                            ? 'bg-rose-600 border-rose-600 text-white shadow-2xs'
+                            : 'bg-white border-rose-200 text-rose-900 hover:bg-rose-50'
                         }`}
                       >
                         {a}
@@ -736,7 +710,7 @@ export function PatientDashboard({ token }: { token: string }) {
                     );
                   })}
                 </div>
-                <div className="flex gap-1.5">
+                <div className="flex gap-2 pt-0.5">
                   <input
                     value={customAllergy}
                     onChange={(e) => setCustomAllergy(e.target.value)}
@@ -747,23 +721,25 @@ export function PatientDashboard({ token }: { token: string }) {
                       }
                     }}
                     placeholder="Other allergy..."
-                    className="flex-1 px-2.5 py-1 rounded-lg border border-rose-200 bg-white text-xs"
+                    className="flex-1 px-3 py-1.5 rounded-xl border border-rose-200 bg-white text-xs"
                   />
                   <button
                     type="button"
                     onClick={() =>
                       addCustomTag(customAllergy, setCustomAllergy, allergies, setAllergies)
                     }
-                    className="px-2.5 py-1 rounded-lg bg-rose-600 text-white text-xs font-semibold cursor-pointer"
+                    className="px-3.5 py-1.5 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-semibold cursor-pointer transition"
                   >
-                    +
+                    Add
                   </button>
                 </div>
               </div>
 
-              <div className="p-3.5 rounded-2xl bg-slate-50 border border-slate-200/80 space-y-2">
-                <label className="block text-xs font-bold text-slate-800">4. Existing Conditions</label>
-                <div className="flex flex-wrap gap-1.5">
+              <div className="p-4 rounded-2xl bg-slate-50/90 border border-slate-200/80 space-y-2.5">
+                <label className="block text-xs sm:text-sm font-bold text-slate-800">
+                  4. Existing Conditions
+                </label>
+                <div className="flex flex-wrap gap-2">
                   {Array.from(new Set([...CONDITION_CHIPS, ...existingConditions])).map((c) => {
                     const active = existingConditions.includes(c);
                     return (
@@ -771,10 +747,10 @@ export function PatientDashboard({ token }: { token: string }) {
                         key={c}
                         type="button"
                         onClick={() => toggleItem(existingConditions, setExistingConditions, c)}
-                        className={`px-2 py-0.5 rounded-full text-[11px] font-medium border cursor-pointer ${
+                        className={`px-3 py-1.5 rounded-xl text-xs font-medium border cursor-pointer transition ${
                           active
-                            ? 'bg-slate-900 border-slate-900 text-white'
-                            : 'bg-white border-slate-200 text-slate-700'
+                            ? 'bg-slate-900 border-slate-900 text-white shadow-2xs'
+                            : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-100'
                         }`}
                       >
                         {c}
@@ -782,7 +758,7 @@ export function PatientDashboard({ token }: { token: string }) {
                     );
                   })}
                 </div>
-                <div className="flex gap-1.5">
+                <div className="flex gap-2 pt-0.5">
                   <input
                     value={customCondition}
                     onChange={(e) => setCustomCondition(e.target.value)}
@@ -798,7 +774,7 @@ export function PatientDashboard({ token }: { token: string }) {
                       }
                     }}
                     placeholder="Other condition..."
-                    className="flex-1 px-2.5 py-1 rounded-lg border border-slate-200 bg-white text-xs"
+                    className="flex-1 px-3 py-1.5 rounded-xl border border-slate-200 bg-white text-xs"
                   />
                   <button
                     type="button"
@@ -810,28 +786,30 @@ export function PatientDashboard({ token }: { token: string }) {
                         setExistingConditions
                       )
                     }
-                    className="px-2.5 py-1 rounded-lg bg-slate-900 text-white text-xs font-semibold cursor-pointer"
+                    className="px-3.5 py-1.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold cursor-pointer transition"
                   >
-                    +
+                    Add
                   </button>
                 </div>
               </div>
             </div>
 
             {/* 5. Duration & Vitals */}
-            <div className="space-y-2.5">
+            <div className="space-y-3">
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <label className="text-xs font-bold text-slate-700">5. Duration &amp; Vitals</label>
-                <div className="flex flex-wrap gap-1">
+                <label className="text-sm font-bold text-slate-800">
+                  5. Duration &amp; Vital Signs
+                </label>
+                <div className="flex flex-wrap gap-1.5">
                   {VITALS_PRESETS.map((v, idx) => (
                     <button
                       key={v.label}
                       type="button"
                       onClick={() => applyVitalsPreset(String(idx))}
-                      className={`px-2 py-0.5 rounded-md text-[10px] font-semibold border cursor-pointer ${
+                      className={`px-3 py-1.5 rounded-xl text-xs font-semibold border cursor-pointer transition ${
                         vitalsPresetIdx === String(idx)
-                          ? 'bg-slate-900 border-slate-900 text-white'
-                          : 'bg-slate-50 border-slate-200 text-slate-600'
+                          ? 'bg-slate-900 border-slate-900 text-white shadow-2xs'
+                          : 'bg-slate-50 border-slate-200 text-slate-600 hover:bg-slate-100'
                       }`}
                     >
                       {v.label}
@@ -840,13 +818,13 @@ export function PatientDashboard({ token }: { token: string }) {
                 </div>
               </div>
 
-              <div className="grid grid-cols-3 sm:grid-cols-6 gap-2">
+              <div className="grid grid-cols-2 sm:grid-cols-6 gap-2.5">
                 <div>
-                  <label className="block text-[10px] font-semibold text-slate-500 mb-1">Duration</label>
+                  <label className="block text-xs font-semibold text-slate-600 mb-1">Duration</label>
                   <select
                     value={durationDays}
                     onChange={(e) => setDurationDays(e.target.value)}
-                    className="w-full px-2 py-1.5 rounded-xl border border-slate-200 text-xs bg-white"
+                    className="w-full px-2.5 py-2 rounded-xl border border-slate-200 text-xs sm:text-sm bg-white"
                   >
                     {DURATION_OPTIONS.map((d) => (
                       <option key={d.days} value={d.days}>
@@ -856,14 +834,14 @@ export function PatientDashboard({ token }: { token: string }) {
                   </select>
                 </div>
                 {[
-                  { label: 'HR', val: heartRate, set: setHeartRate },
-                  { label: 'Sys BP', val: systolicBp, set: setSystolicBp },
-                  { label: 'Dia BP', val: diastolicBp, set: setDiastolicBp },
-                  { label: 'Temp°C', val: temperatureC, set: setTemperatureC },
-                  { label: 'SpO2%', val: spo2, set: setSpo2 },
+                  { label: 'Heart Rate', val: heartRate, set: setHeartRate },
+                  { label: 'Top BP', val: systolicBp, set: setSystolicBp },
+                  { label: 'Bottom BP', val: diastolicBp, set: setDiastolicBp },
+                  { label: 'Temp (°C)', val: temperatureC, set: setTemperatureC },
+                  { label: 'Oxygen (%)', val: spo2, set: setSpo2 },
                 ].map((f) => (
                   <div key={f.label}>
-                    <label className="block text-[10px] font-semibold text-slate-500 mb-1">
+                    <label className="block text-xs font-semibold text-slate-600 mb-1">
                       {f.label}
                     </label>
                     <input
@@ -871,7 +849,7 @@ export function PatientDashboard({ token }: { token: string }) {
                       step="any"
                       value={f.val}
                       onChange={(e) => f.set(e.target.value)}
-                      className="w-full px-2 py-1.5 rounded-xl border border-slate-200 text-xs"
+                      className="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs sm:text-sm bg-slate-50/40 focus:bg-white"
                     />
                   </div>
                 ))}
@@ -1186,14 +1164,6 @@ export function PatientDashboard({ token }: { token: string }) {
                 disabled={uploading || submitting}
                 className="text-xs text-slate-500 file:mr-3 file:py-2 file:px-3 file:rounded-xl file:border-0 file:text-xs file:font-semibold file:bg-slate-900 file:text-white cursor-pointer"
               />
-              <button
-                type="button"
-                onClick={uploadSamplePair}
-                disabled={uploading || submitting}
-                className="px-3 py-2 rounded-xl border border-slate-200 bg-slate-50 hover:bg-teal-50 text-xs font-semibold text-slate-700 cursor-pointer"
-              >
-                + 2 Sample Panels
-              </button>
             </div>
           </div>
 

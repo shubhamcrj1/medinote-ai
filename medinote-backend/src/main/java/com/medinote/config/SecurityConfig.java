@@ -1,5 +1,6 @@
 package com.medinote.config;
 
+import com.medinote.security.CookieOAuth2AuthorizationRequestRepository;
 import com.medinote.security.JwtAuthFilter;
 import com.medinote.security.OAuth2SuccessHandler;
 import org.springframework.beans.factory.annotation.Value;
@@ -32,13 +33,22 @@ public class SecurityConfig {
 
     private final JwtAuthFilter jwtAuthFilter;
     private final OAuth2SuccessHandler oAuth2SuccessHandler;
+    private final CookieOAuth2AuthorizationRequestRepository cookieAuthRequestRepository;
 
     @Value("${medinote.cors.allowed-origins}")
     private String allowedOrigins;
 
-    public SecurityConfig(JwtAuthFilter jwtAuthFilter, OAuth2SuccessHandler oAuth2SuccessHandler) {
+    @Value("${medinote.oauth2.frontend-redirect-uri:http://localhost:5173}")
+    private String frontendRedirectUri;
+
+    public SecurityConfig(
+            JwtAuthFilter jwtAuthFilter,
+            OAuth2SuccessHandler oAuth2SuccessHandler,
+            CookieOAuth2AuthorizationRequestRepository cookieAuthRequestRepository
+    ) {
         this.jwtAuthFilter = jwtAuthFilter;
         this.oAuth2SuccessHandler = oAuth2SuccessHandler;
+        this.cookieAuthRequestRepository = cookieAuthRequestRepository;
     }
 
     @Bean
@@ -65,7 +75,17 @@ public class SecurityConfig {
                         .requestMatchers(HttpMethod.OPTIONS, "/**").permitAll()
                         .anyRequest().authenticated()
                 )
-                .oauth2Login(oauth2 -> oauth2.successHandler(oAuth2SuccessHandler))
+                .oauth2Login(oauth2 -> oauth2
+                        .authorizationEndpoint(ae -> ae
+                                .authorizationRequestRepository(cookieAuthRequestRepository))
+                        .successHandler(oAuth2SuccessHandler)
+                        .failureHandler((request, response, exception) -> {
+                            String base = frontendRedirectUri.endsWith("/")
+                                    ? frontendRedirectUri.substring(0, frontendRedirectUri.length() - 1)
+                                    : frontendRedirectUri;
+                            response.sendRedirect(base + "?oauth_error=session_expired");
+                        })
+                )
                 .addFilterBefore(jwtAuthFilter, UsernamePasswordAuthenticationFilter.class)
                 .build();
     }

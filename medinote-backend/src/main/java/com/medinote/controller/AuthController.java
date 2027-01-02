@@ -6,8 +6,10 @@ import com.medinote.dto.AuthDtos.LoginRequest;
 import com.medinote.dto.AuthDtos.RegisterRequest;
 import com.medinote.service.AuthService;
 import jakarta.validation.Valid;
+import org.springframework.http.HttpStatus;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.*;
+import org.springframework.web.server.ResponseStatusException;
 
 import java.util.Map;
 
@@ -33,6 +35,9 @@ public class AuthController {
 
     @GetMapping("/me")
     public Map<String, Object> me(@AuthenticationPrincipal User user) {
+        if (user == null) {
+            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Session expired or not signed in");
+        }
         return Map.of(
                 "userId", user.getId(),
                 "email", user.getEmail(),

@@ -595,24 +595,25 @@ export function DoctorDashboard({ token }: { token: string }) {
               {activeTab === 'rag' && (
                 <div className="bg-white border border-slate-200/80 rounded-3xl p-5 sm:p-6 shadow-xs space-y-4">
                   <div className="flex items-center justify-between">
-                    <h3 className="text-sm font-bold text-slate-900 flex items-center gap-2">
+                    <h3 className="text-base font-bold text-slate-900 flex items-center gap-2">
                       <Bot className="w-4 h-4 text-teal-600" />
-                      Clinical RAG Copilot
+                      Clinical Care Assistant
                     </h3>
-                    <span className="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-teal-50 border border-teal-200 text-teal-700">
-                      RRF (Vector + BM25)
+                    <span className="text-xs font-semibold px-2.5 py-1 rounded-full bg-teal-50 border border-teal-200 text-teal-700">
+                      Cited Patient Memory
                     </span>
                   </div>
 
-                  <div className="flex flex-wrap gap-1.5">
+                  <div className="grid sm:grid-cols-3 gap-2.5">
                     {SUGGESTED_QUESTIONS.map((q) => (
                       <button
                         key={q}
                         type="button"
                         onClick={() => runRagQuery(q)}
-                        className="px-2.5 py-1 rounded-full bg-slate-50 hover:bg-teal-50 border border-slate-200 text-[11px] font-medium text-slate-600 cursor-pointer"
+                        className="text-left p-3 rounded-2xl bg-slate-50 hover:bg-teal-50/70 border border-slate-200 hover:border-teal-300 text-xs font-semibold text-slate-700 cursor-pointer transition flex items-start gap-2"
                       >
-                        {q}
+                        <Sparkles className="w-3.5 h-3.5 text-teal-600 shrink-0 mt-0.5" />
+                        <span>{q}</span>
                       </button>
                     ))}
                   </div>
